@@ -61,6 +61,7 @@ const toAsync=P('eplb-rearrange-worker','请求重排 → 发布统计并唤醒�
 const subprocess=A(policyFile,'StairEplbPolicy._plan_in_subprocess');
 const processFile='vllm_ascend/distributed/eplb/policy/_stair_process.py';
 const serve=A(processFile,'_serve'),algorithm=A(policyFile,'StairEplbPolicy.plan_rebalance');
+const layerPlan=A(policyFile,'StairEplbPolicy.plan_layer');
 const workerPolicy=P('eplb-worker-policy','后台循环 → STAIR 规划','async','policy','同一统计快照、当前布局和拓扑','CPU 规划得到副本、位置与来源方案',[
  K(worker,'后台循环请求布局规划。',[S(C(worker,'new_mapping = _async_worker.run_rebalance_experts(',1,0)),L(C(A(patchFile,'_patch_explicit_transfer_execution'),'_async_worker.run_rebalance_experts =',1,1),'此前包装 rebalance 函数','prior')],{kind:'dispatch'}),
  K(rebalance,'自定义统计存在时直接调用 STAIR 旧式多参数入口。',[S(C(rebalance,'target = eplb_state.policy.rebalance_experts(',10,0)),L(A('vllm_ascend/distributed/eplb/policy/factory.py','create_eplb_policy'),'此前 policy 选择','prior')],{kind:'dispatch'}),
@@ -68,10 +69,12 @@ const workerPolicy=P('eplb-worker-policy','后台循环 → STAIR 规划','async
  K(plan,'各 EP rank 规划自己的层分片。',[S(C(plan,'local_plan = self._plan_in_subprocess(',8,0))]),
  K(subprocess,'向持久 CPU 子进程发送规划请求，等待响应。',[S(C(subprocess,'send_planner_request(',12,0),'发送与接收位置','implementation'),L(A(processFile,'send_planner_request'),'IPC 序列化入口'),L(C(A(policyFile,'StairEplbPolicy._start_planner_process'),'process = subprocess.Popen(',8,0),'此前子进程入口','prior')],{kind:'flow',label:'进程消息（非直调）'}),
  K(serve,'子进程接收请求后执行核心规划。',[S(C(serve,'request = _receive_planner_request(connection)',2,0),'接收请求','implementation'),S(C(serve,'plan = StairEplbPolicy.plan_rebalance(',9,0))]),
- end(algorithm,'return StairPlan(',8)
- ],{description:'展开 STAIR 异步自定义统计分支；default 的上游策略接口已发生版本变化，不将上游两参数调用硬接到 STAIR 多参数方法。'});
+ K(algorithm,'按负载门槛筛层、排序后，调用本层核心规划。',[S(C(algorithm,'gated_imbalance = cls.gated_layer_imbalance(',10,0),'筛选待调整层','implementation'),S(C(algorithm,'for _, _, layer_id in sorted(layer_priority_keys):',4,0),'按优先级进入 plan_layer')]),
+ K(layerPlan,'进入层内策略；副本候选、放置和验收在当前模块展开。',[S(C(layerPlan,'def plan_layer(',8,0),'层内核心入口','result')])
+ ],{description:'本圆点负责后台 → IPC → 筛层 → plan_layer 入口。下一模块展开核心策略；这里不提前返回 StairPlan。default 的上游策略接口已发生版本变化，不硬接到 STAIR 多参数方法。'});
 const policyTransfer=P('eplb-policy-transfer','规划返回 → 逐层搬运权重','policy','transfer','CPU placement 与 source rank/slot 计划','新权重写入接收工作区；尚未发布路由表',[
- K(algorithm,'规划结果经 IPC 返回并在各 rank 汇总 / 校验。',[L(C(serve,'_send_planner_response(connection, response)',1,0),'子进程发送响应','resume'),L(C(subprocess,'return StairPlan(*plan_fields)',1,0),'父进程接回计划','resume'),L(C(plan,'return plan',1,0),'层分片汇总校验后返回','resume')],{type:'state',title:'STAIR 计划沿原路径返回',kind:'return',label:'返回策略入口'}),
+ K(layerPlan,'本层无可用变化返回 None；选中方案则返回 selected_plan。',[S(C(layerPlan,'if np.array_equal(selected_plan.placement.rank_expert_ids, current_placement):',3,0),'本层返回','result'),L(C(algorithm,'layer_plan = cls.plan_layer(',6,0),'调用方接收；None 则跳过本层','resume')],{kind:'return',label:'返回外层规划'}),
+ K(algorithm,'汇总各层目标与来源，再经 IPC 返回并汇总层分片。',[S(C(algorithm,'return StairPlan(',7,0),'汇总策略结果','result'),L(C(serve,'_send_planner_response(connection, response)',1,0),'子进程发送响应','resume'),L(C(subprocess,'return StairPlan(*plan_fields)',1,0),'父进程接回计划','resume'),L(C(plan,'return plan',1,0),'层分片汇总校验后返回','resume')],{type:'state',title:'汇总 StairPlan：沿原路径返回',kind:'return',label:'返回策略入口'}),
  K(policy,'把迁移来源和预测值附在 target 上。',[S(C(policy,'target.source_rank_ids = plan.source_rank_ids',4,0),'携带来源计划','result')],{kind:'return',label:'返回后台 rebalance 包装'}),
  K(rebalance,'将显式来源 target 挂在 communicator，返回后台循环。',[S(C(rebalance,'if _has_explicit_sources(target):',3,0),'暂存迁移计划','result')],{kind:'return',label:'后台逐层执行'}),
  K(worker,'只对 changed_layers 构造对应层的迁移参数。',[S(C(worker,'transfer_kwargs = {',11,0),'同层权重和缓冲','implementation'),S(C(worker,'metadata = _async_worker.transfer_layer(**transfer_kwargs)',1,0)),L(C(A(patchFile,'_patch_explicit_transfer_execution'),'_async_worker.transfer_layer =',1,1),'此前包装 transfer_layer','prior')],{kind:'dispatch'}),

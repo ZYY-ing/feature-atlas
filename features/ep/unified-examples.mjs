@@ -1,5 +1,6 @@
 // Only the worked-example fields are changed here. Principles, formulas, source
 // evidence and reading instructions continue to come from learning.mjs.
+import {stepWindowExample} from './window-example.mjs';
 const ranks=[{global:0,ep:0,experts:[0,1]},{global:1,ep:1,experts:[2,3]},{global:4,ep:2,experts:[4,5]},{global:5,ep:3,experts:[6,7]}];
 const tokens=[{id:'a',source:0,experts:[1,5],weights:[.7,.3]},{id:'b',source:1,experts:[1,2],weights:[.5,.5]},{id:'c',source:4,experts:[1,5],weights:[.5,.5]},{id:'d',source:5,experts:[4,7],weights:[.5,.5]}];
 const owner=e=>ranks.find(r=>r.experts.includes(e));
@@ -88,9 +89,9 @@ export function applyUnifiedExamples(lessons,sceneLessons,scenes){
  put(sceneLessons.eplb,'在相同 8 卡拓扑和 8 个逻辑专家上，显式开启 4 个冗余槽，再观察同一批任务的副本选择。',[eplbDelta(),eplbMap(),bars('旧任务分布 [3,1,3,1]',oldLoads),bars('示例新分布 [2,2,2,2]',newLoads),N('该计划只说明合法布局与安全提交，不代表 STAIR 必然生成它，也不是实测性能收益。')],eplbContext);
  p('control','保持进程拓扑和 a～d 不变；本节开启 MRv2 EPLB，并为当前层准备 12 个物理槽。',[eplbDelta(),F('控制器边界',[['模型注册','绑定本层专家权重视图'],['前向前','设置本批是否有效采样'],['执行后','推进窗口与异步状态']])],eplbContext);
  p('load','旧布局中仍让任务选择原副本，物理专家执行计数按本地 3 槽记录。',[T('本批旧物理布局的计数',['global rank','槽位 0 / 1 / 2','计数'],ranks.map((r,i)=>[r.global,oldSlots[i].join(' / '),['[0,3,0]','[1,0,0]','[1,2,0]','[0,1,0]'][i]])),N('本批无 padding，4 个有效来源均可参与；真实采样仍受阶段、profile/dummy 和后端有效性约束。')],eplbContext);
- p('step','继续用相同 a～d 批次说明窗口推进；不换一套 Token 或专家编号。',[T('采样时间轴示意',['步骤','本次物理任务数','状态动作'],[['一次有效采样','[3,1,3,1]','写入当前窗口'],['后续采样','沿用当前布局计数','按配置推进采样与周期'],['有待提交结果','沿用旧表直到安全安装','检查就绪与消费状态']]),N('窗口长度与触发间隔由实际配置决定；这里不假定每次 forward 都迁移。')],eplbContext);
+ p('step','按“下一步”，观察本批 C 如何从计数进入窗口。',[stepWindowExample],eplbContext);
  p('rebalance','把当前物理副本计数合回逻辑专家需求，再交给策略。副本不是新的逻辑专家。',[T('由物理计数汇总到逻辑需求',['逻辑专家','本批需求'],[['E0',0],['E1',3],['E2',1],['E3',0],['E4',1],['E5',2],['E6',0],['E7',1]]),N('同一逻辑专家有多个副本时，需要求和；映射时期不同的样本不能无条件混用。')],eplbContext);
- p('policy','示例将两个冷副本槽改放 E1、E5；8 个逻辑专家始终被覆盖，每个进程仍是 3 个物理槽。',[eplbMap(),N('这里只核对方案合法性与后续数据流；STAIR 还考虑窗口风险、预算和收益门槛。')],eplbContext);
+ p('policy','仍看 E1 / E5 热点与每 rank 3 个槽：下面是一次规划的核心顺序。',[F('层内核心：plan_layer', [['候选：incremental_replica_candidates','在预算内增减专家副本数，保留当前副本数作为候选。'],['放置：lpt_placement（每个候选）','按每副本风险从高到低处理；选放入后风险低的合法 rank，同时检查迁移约束。'],['验收：返回 plan_layer','平均与 p95 不均衡比都不能变差；合格方案中选平均比最低的，接近时优先少跨节点迁移。'],['交付：返回 plan_rebalance','输出目标专家、来源 rank / slot；无合格变化则保持原层布局。']]),T('同一例子的目标与来源（示意）',['新增目标','权重来源'],[['global 1 槽2：E4 → E1','global 0 槽1 的 E1'],['global 5 槽2：E0 → E5','global 4 槽1 的 E5']]),N('示意表用于串联后续搬运，不宣称 STAIR 必然输出此布局；真实结果由整个统计窗口与配置决定。')],eplbContext);
  p('async','后台按计划准备 E1、E5 的新副本；前台在提交之前继续读旧权重和旧表。',[copies(),safeCommit()],eplbContext);
  p('transfer','发送的是 E1、E5 的权重与适用 scale，和本批 a 的 hidden state 不是同一种数据。',[copies(),N('HIXL / Gloo 是权重迁移通道；前向的 A2A / MC2 仍处理 Token 任务。')],eplbContext);
  p('commit','global 1、5 收到新副本后，先安装对应权重和映射，再刷新路由表并确认工作区已消费。',[safeCommit(),N('如果路由先切换而权重未安装，就会读取错误专家；如果过早确认消费，接收工作区可能被复用。')],eplbContext);

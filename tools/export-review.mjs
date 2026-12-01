@@ -16,6 +16,7 @@ export function exportReview(output,{view=null}={}){
  const storage='const reviewStorage={getItem(k){try{return localStorage.getItem(k)}catch{return null}},setItem(k,v){try{localStorage.setItem(k,v)}catch{}},removeItem(k){try{localStorage.removeItem(k)}catch{}}};';
  main=main.replace(/\blocalStorage\b/g,'reviewStorage');
  const parts=[moduleBody('app/graph-routing.js'),storage,`const reviewSources=${json(sources)};`,
+  `const {walkthroughHtml,bindWalkthroughs}=(()=>{${moduleBody('app/example-walkthrough.js')}\nreturn {walkthroughHtml,bindWalkthroughs};})();`,
   `const {setupInspectorResize}=(()=>{${moduleBody('app/panel-resize.js')}\nreturn {setupInspectorResize};})();`,
   `const {NotesStore}=(()=>{${moduleBody('app/notes-store.js')}\nreturn {NotesStore};})();`,
   `const {createSourceTools}=(()=>{${moduleBody('app/source-reader.js')}\nreturn {createSourceTools};})();`,

@@ -6,6 +6,21 @@ const a=JSON.parse(fs.readFileSync('features/ep/generated/atlas.json','utf8'));
 const graph=id=>a.transitionPaths.find(p=>p.id===id);
 const scene=id=>a.scenes.find(s=>s.id===id);
 const startIds=new Set(['startup-registration','registration-groups','groups-factory','factory-placement','placement-setup','setup-weights','weights-batch-context','context-select','select-context-active']);
+
+test('STAIR module exposes the layer algorithm between planner entry and plan return',()=>{
+ const n=a.nodes.find(n=>n.id==='policy'),incoming=graph('eplb-worker-policy'),outgoing=graph('eplb-policy-transfer');
+ assert.equal(n.symbol,'StairEplbPolicy.plan_layer');
+ assert.equal(incoming.nodes.at(-1).definition.symbol,n.symbol);
+ assert.equal(outgoing.nodes[0].definition.symbol,n.symbol);
+ assert.ok(incoming.edges.some(e=>e.sources.some(s=>s.code.includes('layer_plan = cls.plan_layer('))));
+ assert.match(n.evidence.code,/cls\.incremental_replica_candidates\(/);
+ assert.match(n.evidence.code,/cls\.lpt_placement\(/);
+ assert.match(n.evidence.code,/predicted_imbalance\.p95_ratio > current_imbalance\.p95_ratio/);
+ assert.ok(n.sources.some(s=>s.code.includes('candidate[receiver] += 1')&&s.code.includes('candidate[donor] -= 1')));
+ assert.ok(n.sources.some(s=>s.code.includes('updated_risks = updated_means + z_score * np.sqrt(updated_variances)')));
+ assert.ok(n.sources.some(s=>s.code.includes('return PlacementPlan(placement, sources, source_slots)')));
+ assert.ok(outgoing.edges.some(e=>e.sources.some(s=>s.code.includes('return StairPlan('))));
+});
 test('all runtime scene edges have source-backed circles and reachable call maps',()=>{
  for(const id of ['forward','routed','routing','comm','eplb','offload']){
   const s=scene(id);

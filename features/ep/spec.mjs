@@ -64,6 +64,10 @@ get('alltoall').anchor='    def token_dispatch(';get('alltoall').within='TokenDi
 get('shared').occurrence='last';
 get('registration').additional=[{file:'vllm_ascend/patch/platform/patch_fused_moe.py',anchor:'_fused_moe_layer.FusedMoEFactory = _ascend_FusedMoE',symbol:'Ascend 工厂绑定',lines:11}];
 get('rebalance').additional=[{repo:'ascend',file:'vllm_ascend/distributed/eplb/eplb_state.py',anchor:'    def rearrange(',symbol:'AscendEplbState.rearrange',lines:36}];
+Object.assign(get('step'),{within:'AscendEplbState',scope:'AscendEplbState.step',lines:46,before:0,additional:[
+ {repo:'vllm',file:'vllm/distributed/eplb/eplb_state.py',symbol:'EplbState.step · 参数与 dummy/profile',within:'EplbState',scope:'EplbState.step',anchor:'    def step(',lines:34,before:0},
+ {repo:'vllm',file:'vllm/distributed/eplb/eplb_state.py',symbol:'EplbState.step · 窗口、重排时钟与异步检查',within:'EplbState',scope:'EplbState.step',anchor:'# Update the expert load sliding window',lines:53,before:0}
+]});
 get('policy').additional=[{file:'vllm_ascend/distributed/eplb/policy/stair.py',anchor:'    def expert_risk(',symbol:'StairEplbPolicy.expert_risk'}];
 get('mapping').additional=[{file:a+'eplb.py',anchor:'def map_to_physical(',symbol:'map_to_physical',lines:50}];
 get('commit').lines=75;get('output').lines=16;get('placement').lines=94;
@@ -81,8 +85,13 @@ get('async').additional=[{repo:'ascend',file:'vllm_ascend/patch/platform/patch_e
 Object.assign(get('router'),{anchor:'        topk_weights, topk_ids = self.router._select_experts(',lines:6});
 get('routed').additional=[{file:a+'routed_experts.py',anchor:'        eplb_state = self.router.eplb_state',symbol:'AscendRoutedExperts.forward_impl · MRv2 load recording',lines:27}];
 get('load').lines=74;
-Object.assign(get('policy'),{file:'vllm_ascend/distributed/eplb/policy/stair.py',anchor:'    def plan_sharded_rebalance(',symbol:'StairEplbPolicy.plan_sharded_rebalance',within:'StairEplbPolicy',lines:46});
-get('policy').additional=[{file:'vllm_ascend/distributed/eplb/policy/factory.py',anchor:'def create_eplb_policy(',symbol:'create_eplb_policy'},{file:'vllm_ascend/distributed/eplb/policy/stair.py',anchor:'    def expert_risk(',symbol:'StairEplbPolicy.expert_risk'}];
+Object.assign(get('policy'),{file:'vllm_ascend/distributed/eplb/policy/stair.py',anchor:'    def plan_layer(',symbol:'StairEplbPolicy.plan_layer',scope:'StairEplbPolicy.plan_layer',within:'StairEplbPolicy',lines:89,before:0,sourceDisclosure:true,summary:'STAIR 的层内核心：生成副本数候选，为每个候选计算位置与来源，再比较新旧布局并选优。后台入口圆点负责 IPC 与筛层，本模块直接展开策略本身。',additional:[
+ {symbol:'incremental_replica_candidates · 生成副本数候选',scope:'StairEplbPolicy.incremental_replica_candidates',anchor:'current = cls.placement_replica_counts(',lines:30,before:0},
+ {symbol:'lpt_placement · 排序副本与筛选合法 rank',scope:'StairEplbPolicy.lpt_placement',anchor:'per_replica_risks =',lines:29,before:0},
+ {symbol:'lpt_placement · 比较放入后的 rank 风险',scope:'StairEplbPolicy.lpt_placement',anchor:'existing_mask =',lines:35,before:0},
+ {symbol:'lpt_placement · 迁移可行性与回退',scope:'StairEplbPolicy.lpt_placement',anchor:'if expert_is_incoming:',occurrence:'last',lines:26,before:0},
+ {symbol:'lpt_placement · 对齐槽位并返回迁移来源',scope:'StairEplbPolicy.lpt_placement',anchor:'placement = cls._align_target_slots(',lines:12,before:0}
+]});
 export {scenes} from './views.mjs';
 export const manifest={id:'ep',name:'Expert Parallelism',label:'EP 专家并行',version:'MRv2 · 阅读快照',coverage:'固定源码的核心路径；非穷尽动态调用图，未在 NPU 执行。',versions};
 manifest.audit={

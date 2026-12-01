@@ -1,4 +1,5 @@
 import {routeSceneEdge} from './graph-routing.js';
+import {walkthroughHtml,bindWalkthroughs} from './example-walkthrough.js';
 import {setupInspectorResize} from './panel-resize.js';
 import {createSourceTools} from './source-reader.js';
 import {callPathsHtml,bindCallPaths} from './call-path.js';
@@ -113,6 +114,7 @@ function zoom(d){state.zoom=Math.max(.55,Math.min(1.4,state.zoom+d));applyZoom()
 function fit(){state.zoom=Math.min(1,(stage.clientWidth-24)/document.querySelector('#canvas').offsetWidth);applyZoom()}
 function integrationHtml(v){if(!v)return '';return `<details class="integration-map" ${v.collapsed?'':'open'}><summary>${esc(v.title)}</summary><div class="integration-flow ${v.parallel?'parallel':''}" style="--integration-cols:${v.stages.length}">${v.stages.map(([title,text],i)=>`${i&&!v.parallel?'<span class="integration-arrow" aria-hidden="true">→</span>':''}<section><b>${esc(title)}</b><p>${esc(text)}</p></section>`).join('')}</div><p class="integration-caption">${esc(v.caption)}</p></details>`}
 function exampleDetailsHtml(details=[]){return details.map(block=>{
+ if(block.type==='window-walkthrough')return walkthroughHtml(block);
  if(block.type==='table')return `<div class="example-table-wrap"><table class="example-table"><caption>${esc(block.caption)}</caption><thead><tr>${block.headers.map(h=>`<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${block.rows.map(row=>`<tr>${row.map(cell=>`<td>${esc(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
  if(block.type==='paragraph')return `<p>${esc(block.text)}</p>`;
  if(block.type==='note')return `<p class="example-note">${esc(block.text)}</p>`;
@@ -129,7 +131,7 @@ function lessonHtml(l,tab){
  return `<h3>为什么需要这一步</h3><p>${esc(l.why)}</p>${exampleDetailsHtml(l.relatedFeatures)}<h3>输入与输出</h3>${ioHtml(l.io)}<h3>它具体做什么</h3>${list(l.steps)}<div class="example"><span>跟着一个小例子理解</span>${exampleContextHtml(l.exampleContext)}<p>${esc(l.example)}</p>${exampleDetailsHtml(l.exampleDetails)}</div><h3>沿源码怎么读</h3>${list(l.read)}${l.trap?`<div class="callout"><b>理解边界</b><p>${esc(l.trap)}</p></div>`:''}`;
 }
 function ioHtml(io){return io?`<div class="io-contract">${[['input','输入'],['output','输出']].map(([key,title])=>`<section><b>${title}：</b><span>${esc(io[key].meaning)}</span><div><small>样例数据</small><code>${esc(io[key].sample)}</code></div></section>`).join('')}</div><p class="io-boundary">这里说明本步骤读取、产生或更新的数据；初始化函数可能通过对象或全局组状态生效，不表示 Python 必有这些返回值。H/I 为隐藏维/专家中间维。</p>`:''}
-function sourceHtml(n,s){return n?`<h3>本节点源码</h3><p>${esc(n.summary)}</p>${list(n.lesson.read)}${n.sources.map(e=>sourceTools.render(e)).join('')}<p class="evidence-note">◇ 阅读提示 · ● 已有个人笔记 · 完整文件保留原始行号和版权声明。</p>${n.note?`<div class="callout">${esc(n.note)}</div>`:''}`:`<h3>本框架的源码入口</h3><p>选择节点阅读源码；模块之间的调用路径通过画布上的圆点展开。</p>${s.ids.map(id=>jump(id)).join('')}`}
+function sourceHtml(n,s){return n?`<h3>本节点源码</h3><p>${esc(n.summary)}</p>${list(n.lesson.read)}${n.sources.map((e,i)=>n.sourceDisclosure?`<details class="source-function" ${i===0?'open':''}><summary>${esc(e.symbol)} · L${e.start}–${e.end}</summary>${sourceTools.render(e)}</details>`:sourceTools.render(e)).join('')}<p class="evidence-note">◇ 阅读提示 · ● 已有个人笔记 · 完整文件保留原始行号和版权声明。</p>${n.note?`<div class="callout">${esc(n.note)}</div>`:''}`:`<h3>本框架的源码入口</h3><p>选择节点阅读源码；模块之间的调用路径通过画布上的圆点展开。</p>${s.ids.map(id=>jump(id)).join('')}`}
 function renderDetail(){
  cleanupCallMap();cleanupCallMap=()=>{};
  sourceTools.flush?.(document.querySelector('#detail'));sourceTools.reset();
@@ -139,6 +141,7 @@ function renderDetail(){
  const tabs=[['principle','原理'],['tensor','张量 / 公式'],['code','源码与笔记']];
  document.querySelector('#detail').innerHTML=`<div class="detail-top"><span class="eyebrow">${n?(n.repo==='vllm'?'vLLM · UPSTREAM':'ASCEND · ADAPTER'):'FRAMEWORK GUIDE'}</span><h2>${esc(n?.title||s.name)}</h2>${n?`<code class="detail-symbol">${esc(n.symbol)}</code>`:'<p>先理解目的与数据，再进入具体函数。</p>'}</div><div class="detail-tabs" role="tablist">${tabs.map(([id,title])=>`<button role="tab" aria-selected="${state.tab===id}" data-tab="${id}">${title}</button>`).join('')}</div><div class="detail-content">${['principle','tensor'].includes(state.tab)?lessonHtml(l,state.tab):sourceHtml(n,s)}<div class="detail-bottom"><button id="back-guide">回到本框架导读</button></div></div>`;
  if(state.tab==='code')sourceTools.bind(document.querySelector('#detail'));
+ if(state.tab==='principle'||state.tab==='tensor')bindWalkthroughs(document.querySelector('#detail'),((state.tab==='principle'?l.exampleDetails:l.tensorDetails)||[]).filter(b=>b.type==='window-walkthrough'));
  document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>{state.tab=b.dataset.tab;renderDetail();urlState()});
  document.querySelectorAll('[data-jump]').forEach(b=>b.onclick=()=>choose(b.dataset.jump));
  document.querySelector('#back-guide').onclick=()=>choose(null);

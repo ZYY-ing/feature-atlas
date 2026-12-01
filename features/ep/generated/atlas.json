@@ -6525,50 +6525,332 @@
       "input": "本次有效负载 / dummy / profile",
       "output": "负载窗口与状态推进",
       "note": "",
+      "within": "AscendEplbState",
+      "scope": "AscendEplbState.step",
+      "lines": 46,
+      "before": 0,
+      "additional": [
+        {
+          "repo": "vllm",
+          "file": "vllm/distributed/eplb/eplb_state.py",
+          "symbol": "EplbState.step · 参数与 dummy/profile",
+          "within": "EplbState",
+          "scope": "EplbState.step",
+          "anchor": "    def step(",
+          "lines": 34,
+          "before": 0
+        },
+        {
+          "repo": "vllm",
+          "file": "vllm/distributed/eplb/eplb_state.py",
+          "symbol": "EplbState.step · 窗口、重排时钟与异步检查",
+          "within": "EplbState",
+          "scope": "EplbState.step",
+          "anchor": "# Update the expert load sliding window",
+          "lines": 53,
+          "before": 0
+        }
+      ],
       "lesson": {
-        "why": "step 把“这一批的计数”推进为“策略能使用的窗口”，并由上游逻辑处理采样周期、重排触发和异步结果。dummy/profile 与真实推理采样有不同资格。",
+        "why": "Ascend 记录样本的时间位置；随后上游 step() 写入负载、推进重排时钟。下面用同一批数据逐步演示。",
         "steps": [
-          "确定本步是否有效采样。",
-          "自定义统计记录时间槽和来源有效性，剔除旧布局样本。",
-          "调用 super().step 推进上游状态机。"
+          "Ascend：登记样本和数据槽索引。",
+          "super().step()：保存负载，检查周期与异步状态。"
         ],
-        "formula": "window = 最近 W 步的有效负载样本；触发还受 step_interval 等配置约束",
-        "example": "继续用相同 a～d 批次说明窗口推进；不换一套 Token 或专家编号。",
+        "formula": "W 个槽循环覆盖；重排计数达到 step_interval 时再检查是否请求重排",
+        "example": "按“下一步”，观察本批 C 如何从计数进入窗口。",
         "read": [
-          "看 _discard_samples_from_old_mapping。",
-          "再进入 super().step 的重排与待提交结果检查。"
+          "Ascend eplb_state.py L481–526 → 上游 eplb_state.py L660–809。"
         ],
-        "trap": "",
+        "trap": "数据已采样不等于迁移已完成。",
         "exampleDetails": [
           {
-            "type": "table",
-            "caption": "采样时间轴示意",
-            "headers": [
-              "步骤",
-              "本次物理任务数",
-              "状态动作"
+            "type": "window-walkthrough",
+            "caption": "跟着本批 C 走一遍 step()",
+            "capacity": 3,
+            "interval": 6,
+            "intro": "C 就是同一批 a～d 的本次负载。窗口已满；W=3、间隔=6，仅用于演示。",
+            "frames": [
+              {
+                "title": "进入 Ascend step()",
+                "owner": "Ascend",
+                "note": "本步有效：6 − 3 ≤ 3，且阶段匹配。先看两套指针的位置。",
+                "operation": "本例：非 dummy / profile，映射未变，无待提交异步结果，关闭日志。",
+                "state": {
+                  "start": 0,
+                  "write": 0,
+                  "p": 2,
+                  "count": 3,
+                  "tick": 3,
+                  "mask": [
+                    0,
+                    1,
+                    1
+                  ],
+                  "slots": [
+                    -1,
+                    0,
+                    1
+                  ],
+                  "data": [
+                    "历史 A",
+                    "历史 B",
+                    "旧数据"
+                  ],
+                  "pass": "本批 C"
+                },
+                "source": {
+                  "repo": "vllm-project/vllm-ascend",
+                  "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+                  "file": "vllm_ascend/distributed/eplb/eplb_state.py",
+                  "start": 491,
+                  "end": 511
+                }
+              },
+              {
+                "title": "先记“数据将放在哪”",
+                "owner": "Ascend",
+                "note": "在时间槽 0 标记有效，并指向上游数据槽 2。此时还没复制负载。",
+                "operation": "mask[0] = 1；slots[0] = 2",
+                "state": {
+                  "start": 0,
+                  "write": 0,
+                  "p": 2,
+                  "count": 3,
+                  "tick": 3,
+                  "mask": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "slots": [
+                    2,
+                    0,
+                    1
+                  ],
+                  "data": [
+                    "历史 A",
+                    "历史 B",
+                    "旧数据"
+                  ],
+                  "pass": "本批 C"
+                },
+                "activeTime": 0,
+                "source": {
+                  "repo": "vllm-project/vllm-ascend",
+                  "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+                  "file": "vllm_ascend/distributed/eplb/eplb_state.py",
+                  "start": 511,
+                  "end": 514
+                }
+              },
+              {
+                "title": "移动时间指针 → super().step()",
+                "owner": "Ascend → vLLM",
+                "note": "窗口已满，最旧位置和待写位置都前进一格；占用槽数仍为 3。",
+                "operation": "start：0 → 1；write：0 → 1；按时间读：1 → 2 → 0",
+                "state": {
+                  "start": 1,
+                  "write": 1,
+                  "p": 2,
+                  "count": 3,
+                  "tick": 3,
+                  "mask": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "slots": [
+                    2,
+                    0,
+                    1
+                  ],
+                  "data": [
+                    "历史 A",
+                    "历史 B",
+                    "旧数据"
+                  ],
+                  "pass": "本批 C"
+                },
+                "source": {
+                  "repo": "vllm-project/vllm-ascend",
+                  "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+                  "file": "vllm_ascend/distributed/eplb/eplb_state.py",
+                  "start": 515,
+                  "end": 526
+                }
+              },
+              {
+                "title": "上游写入实际负载",
+                "owner": "vLLM",
+                "note": "将本批 C 复制到数据槽 2，清零本步计数；数据写指针回到槽 0。",
+                "operation": "window[2] ← pass；pass 清零；p：2 → 0",
+                "state": {
+                  "start": 1,
+                  "write": 1,
+                  "p": 0,
+                  "count": 3,
+                  "tick": 3,
+                  "mask": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "slots": [
+                    2,
+                    0,
+                    1
+                  ],
+                  "data": [
+                    "历史 A",
+                    "历史 B",
+                    "本批 C"
+                  ],
+                  "pass": "已清零"
+                },
+                "activeData": 2,
+                "source": {
+                  "repo": "vllm-project/vllm",
+                  "sha": "6ed3615cf6a3cb7921a26bc3d59949a789fd2bf8",
+                  "file": "vllm/distributed/eplb/eplb_state.py",
+                  "start": 757,
+                  "end": 770
+                }
+              },
+              {
+                "title": "推进重排时钟，再返回",
+                "owner": "vLLM",
+                "note": "计数 3 → 4，还没到 6，本次不请求重排；更新后续采样开关。",
+                "operation": "异步全组就绪才提交；到 6 且无在途事务才 self.rearrange() → Ascend。",
+                "state": {
+                  "start": 1,
+                  "write": 1,
+                  "p": 0,
+                  "count": 3,
+                  "tick": 4,
+                  "mask": [
+                    1,
+                    1,
+                    1
+                  ],
+                  "slots": [
+                    2,
+                    0,
+                    1
+                  ],
+                  "data": [
+                    "历史 A",
+                    "历史 B",
+                    "本批 C"
+                  ],
+                  "pass": "已清零"
+                },
+                "source": {
+                  "repo": "vllm-project/vllm",
+                  "sha": "6ed3615cf6a3cb7921a26bc3d59949a789fd2bf8",
+                  "file": "vllm/distributed/eplb/eplb_state.py",
+                  "start": 772,
+                  "end": 809
+                }
+              },
+              {
+                "title": "再看下一步 dummy",
+                "owner": "Ascend → vLLM",
+                "note": "时间槽照样前进，但不写实际负载。两套指针因此会不同步。",
+                "operation": "mask[1]=0，slots[1]=−1；start/write → 2；p 仍为 0；重排计数 → 5",
+                "state": {
+                  "start": 2,
+                  "write": 2,
+                  "p": 0,
+                  "count": 3,
+                  "tick": 5,
+                  "mask": [
+                    1,
+                    0,
+                    1
+                  ],
+                  "slots": [
+                    2,
+                    -1,
+                    1
+                  ],
+                  "data": [
+                    "历史 A",
+                    "历史 B",
+                    "本批 C"
+                  ],
+                  "pass": "已清零"
+                },
+                "activeTime": 1,
+                "source": {
+                  "repo": "vllm-project/vllm-ascend",
+                  "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+                  "file": "vllm_ascend/distributed/eplb/eplb_state.py",
+                  "start": 505,
+                  "end": 526
+                },
+                "extraSource": {
+                  "repo": "vllm-project/vllm",
+                  "sha": "6ed3615cf6a3cb7921a26bc3d59949a789fd2bf8",
+                  "file": "vllm/distributed/eplb/eplb_state.py",
+                  "start": 757,
+                  "end": 776
+                }
+              }
             ],
-            "rows": [
+            "legend": [
               [
-                "一次有效采样",
-                "[3,1,3,1]",
-                "写入当前窗口"
+                "W",
+                "expert_load_window_size",
+                "窗口容量，来自 window_size"
               ],
               [
-                "后续采样",
-                "沿用当前布局计数",
-                "按配置推进采样与周期"
+                "间隔",
+                "expert_rearrangement_step_interval",
+                "来自 step_interval"
               ],
               [
-                "有待提交结果",
-                "沿用旧表直到安全安装",
-                "检查就绪与消费状态"
+                "start",
+                "_load_stats_window_start_index",
+                "最旧时间槽"
+              ],
+              [
+                "write",
+                "_load_stats_window_write_index",
+                "下一待写时间槽"
+              ],
+              [
+                "占用槽数",
+                "_num_recorded_load_steps",
+                "含无样本占位，最多 W"
+              ],
+              [
+                "mask[i]",
+                "_local_load_collection_mask[i]",
+                "本 rank 该时间槽有无有效样本"
+              ],
+              [
+                "slots[i]",
+                "_physical_load_sample_slots[i]",
+                "指向上游数据槽；−1 表示无样本"
+              ],
+              [
+                "p",
+                "expert_load_window_step",
+                "上游数据的下一写入槽"
+              ],
+              [
+                "pass / window",
+                "expert_load_pass / expert_load_window",
+                "本步计数 / 历史负载"
+              ],
+              [
+                "重排计数",
+                "expert_rearrangement_step",
+                "各 EP rank 一致，dummy 也加 1"
               ]
-            ]
-          },
-          {
-            "type": "note",
-            "text": "窗口长度与触发间隔由实际配置决定；这里不假定每次 forward 都迁移。"
+            ],
+            "boundary": "本例走 STAIR 自定义统计。新映射生效后先清除旧时间标记；profile 不走此窗口推进；日志采样条件与提交接口差异见源码。"
           }
         ],
         "exampleContext": {
@@ -6610,13 +6892,13 @@
         "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
         "file": "vllm_ascend/distributed/eplb/eplb_state.py",
         "symbol": "AscendEplbState.step",
-        "start": 479,
-        "end": 510,
+        "start": 481,
+        "end": 526,
         "line": 481,
-        "code": "        return PreparedLoadStats(logical_values[..., :-1], physical_stats.sample_counts)\n\n    def step(\n        self,\n        is_dummy: bool = False,\n        is_profile: bool = False,\n        log_stats: bool = False,\n    ) -> None:\n        \"\"\"Advance the custom time axis alongside the upstream load window.\"\"\"\n        self.raise_if_close_failed()\n        if self._hixl_session is not None:\n            _raise_if_async_worker_stopped(self)\n        is_sampling = getattr(self, \"_is_load_sampling_step\", False) and not is_profile\n        should_collect = getattr(self, \"_should_collect_local_load\", False)\n        allgather_record = getattr(self, \"allgather_record_tensor\", None)\n        if is_sampling and allgather_record is not None:\n            if is_dummy or getattr(self, \"_uses_phase_filter\", False):\n                # A source-idle owner can still execute remote tokens. The\n                # device decision also preserves phase filtering under replay.\n                gathered = int(allgather_record.item())\n                if gathered >= 0:\n                    should_collect = gathered != 0\n                    if should_collect:\n                        is_dummy = False\n            if not is_dummy and should_collect:\n                self._has_fresh_recorded_load = True\n        is_sampling = is_sampling and not is_dummy\n        self._is_load_sampling_step = False\n        self._should_collect_local_load = False\n        if self.uses_custom_load_stats:\n            self._discard_samples_from_old_mapping()\n            if not is_profile:",
+        "code": "    def step(\n        self,\n        is_dummy: bool = False,\n        is_profile: bool = False,\n        log_stats: bool = False,\n    ) -> None:\n        \"\"\"Advance the custom time axis alongside the upstream load window.\"\"\"\n        self.raise_if_close_failed()\n        if self._hixl_session is not None:\n            _raise_if_async_worker_stopped(self)\n        is_sampling = getattr(self, \"_is_load_sampling_step\", False) and not is_profile\n        should_collect = getattr(self, \"_should_collect_local_load\", False)\n        allgather_record = getattr(self, \"allgather_record_tensor\", None)\n        if is_sampling and allgather_record is not None:\n            if is_dummy or getattr(self, \"_uses_phase_filter\", False):\n                # A source-idle owner can still execute remote tokens. The\n                # device decision also preserves phase filtering under replay.\n                gathered = int(allgather_record.item())\n                if gathered >= 0:\n                    should_collect = gathered != 0\n                    if should_collect:\n                        is_dummy = False\n            if not is_dummy and should_collect:\n                self._has_fresh_recorded_load = True\n        is_sampling = is_sampling and not is_dummy\n        self._is_load_sampling_step = False\n        self._should_collect_local_load = False\n        if self.uses_custom_load_stats:\n            self._discard_samples_from_old_mapping()\n            if not is_profile:\n                index = self._load_stats_window_write_index\n                has_sample = is_sampling and should_collect\n                self._local_load_collection_mask[index] = has_sample\n                self._physical_load_sample_slots[index] = self.expert_load_window_step if has_sample else -1\n                if self._num_recorded_load_steps < self.expert_load_window_size:\n                    self._num_recorded_load_steps += 1\n                else:\n                    self._load_stats_window_start_index = (\n                        self._load_stats_window_start_index + 1\n                    ) % self.expert_load_window_size\n                self._load_stats_window_write_index = (index + 1) % self.expert_load_window_size\n        super().step(\n            is_dummy=is_dummy,\n            is_profile=is_profile,\n            log_stats=log_stats,\n        )",
         "sourceKey": "7a5f038ba358e8616acc7921",
-        "hash": "75ba647de108ae3aa18ca656a6e653c50d393f1c3dd4d75176568dd83a6137f1",
-        "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/eplb_state.py#L479-L510"
+        "hash": "9dcad746c2698926574bbb699ba0e9f3c18705e7b0171c3449ae3008c5bbb6f1",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/eplb_state.py#L481-L526"
       },
       "sources": [
         {
@@ -6624,13 +6906,39 @@
           "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
           "file": "vllm_ascend/distributed/eplb/eplb_state.py",
           "symbol": "AscendEplbState.step",
-          "start": 479,
-          "end": 510,
+          "start": 481,
+          "end": 526,
           "line": 481,
-          "code": "        return PreparedLoadStats(logical_values[..., :-1], physical_stats.sample_counts)\n\n    def step(\n        self,\n        is_dummy: bool = False,\n        is_profile: bool = False,\n        log_stats: bool = False,\n    ) -> None:\n        \"\"\"Advance the custom time axis alongside the upstream load window.\"\"\"\n        self.raise_if_close_failed()\n        if self._hixl_session is not None:\n            _raise_if_async_worker_stopped(self)\n        is_sampling = getattr(self, \"_is_load_sampling_step\", False) and not is_profile\n        should_collect = getattr(self, \"_should_collect_local_load\", False)\n        allgather_record = getattr(self, \"allgather_record_tensor\", None)\n        if is_sampling and allgather_record is not None:\n            if is_dummy or getattr(self, \"_uses_phase_filter\", False):\n                # A source-idle owner can still execute remote tokens. The\n                # device decision also preserves phase filtering under replay.\n                gathered = int(allgather_record.item())\n                if gathered >= 0:\n                    should_collect = gathered != 0\n                    if should_collect:\n                        is_dummy = False\n            if not is_dummy and should_collect:\n                self._has_fresh_recorded_load = True\n        is_sampling = is_sampling and not is_dummy\n        self._is_load_sampling_step = False\n        self._should_collect_local_load = False\n        if self.uses_custom_load_stats:\n            self._discard_samples_from_old_mapping()\n            if not is_profile:",
+          "code": "    def step(\n        self,\n        is_dummy: bool = False,\n        is_profile: bool = False,\n        log_stats: bool = False,\n    ) -> None:\n        \"\"\"Advance the custom time axis alongside the upstream load window.\"\"\"\n        self.raise_if_close_failed()\n        if self._hixl_session is not None:\n            _raise_if_async_worker_stopped(self)\n        is_sampling = getattr(self, \"_is_load_sampling_step\", False) and not is_profile\n        should_collect = getattr(self, \"_should_collect_local_load\", False)\n        allgather_record = getattr(self, \"allgather_record_tensor\", None)\n        if is_sampling and allgather_record is not None:\n            if is_dummy or getattr(self, \"_uses_phase_filter\", False):\n                # A source-idle owner can still execute remote tokens. The\n                # device decision also preserves phase filtering under replay.\n                gathered = int(allgather_record.item())\n                if gathered >= 0:\n                    should_collect = gathered != 0\n                    if should_collect:\n                        is_dummy = False\n            if not is_dummy and should_collect:\n                self._has_fresh_recorded_load = True\n        is_sampling = is_sampling and not is_dummy\n        self._is_load_sampling_step = False\n        self._should_collect_local_load = False\n        if self.uses_custom_load_stats:\n            self._discard_samples_from_old_mapping()\n            if not is_profile:\n                index = self._load_stats_window_write_index\n                has_sample = is_sampling and should_collect\n                self._local_load_collection_mask[index] = has_sample\n                self._physical_load_sample_slots[index] = self.expert_load_window_step if has_sample else -1\n                if self._num_recorded_load_steps < self.expert_load_window_size:\n                    self._num_recorded_load_steps += 1\n                else:\n                    self._load_stats_window_start_index = (\n                        self._load_stats_window_start_index + 1\n                    ) % self.expert_load_window_size\n                self._load_stats_window_write_index = (index + 1) % self.expert_load_window_size\n        super().step(\n            is_dummy=is_dummy,\n            is_profile=is_profile,\n            log_stats=log_stats,\n        )",
           "sourceKey": "7a5f038ba358e8616acc7921",
-          "hash": "75ba647de108ae3aa18ca656a6e653c50d393f1c3dd4d75176568dd83a6137f1",
-          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/eplb_state.py#L479-L510"
+          "hash": "9dcad746c2698926574bbb699ba0e9f3c18705e7b0171c3449ae3008c5bbb6f1",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/eplb_state.py#L481-L526"
+        },
+        {
+          "repo": "vllm-project/vllm",
+          "sha": "6ed3615cf6a3cb7921a26bc3d59949a789fd2bf8",
+          "file": "vllm/distributed/eplb/eplb_state.py",
+          "symbol": "EplbState.step · 参数与 dummy/profile",
+          "start": 660,
+          "end": 693,
+          "line": 660,
+          "code": "    def step(\n        self,\n        is_dummy: bool = False,\n        is_profile: bool = False,\n        log_stats: bool = False,\n    ) -> None:\n        \"\"\"Step the EPLB state.\n\n        Args:\n            is_dummy (bool): If `True`, this is a dummy step and the load\n                metrics recorded in this forward pass will not count.\n                Defaults to `False`.\n            is_profile (bool): If `True`, perform a dummy rearrangement\n                with maximum communication cost. This is used in\n                `profile_run` to reserve enough memory\n                for the communication buffer.\n            log_stats (bool): If `True`, log the expert load metrics.\n\n        # Stats\n            The metrics are all summed up across layers.\n            - `avg_tokens`: The average load across ranks.\n            - `max_tokens`: The maximum load across ranks.\n            - `balancedness`: The ratio of average load to maximum load.\n\n        \"\"\"\n        ep_group = get_ep_group().device_group\n        if is_dummy:\n            # Do not record load metrics for dummy steps\n            for eplb_model_state in self.model_states.values():\n                eplb_model_state.expert_load_pass.zero_()\n\n        if is_profile:\n            self.rearrange(is_profile=True)\n            return",
+          "sourceKey": "b593c96b5a4f8a215776266d",
+          "hash": "a2f40b92be3d63ec3cf28c3ab5b30c9fddd18292244ee0c039fd807b3b854be3",
+          "url": "https://github.com/vllm-project/vllm/blob/6ed3615cf6a3cb7921a26bc3d59949a789fd2bf8/vllm/distributed/eplb/eplb_state.py#L660-L693"
+        },
+        {
+          "repo": "vllm-project/vllm",
+          "sha": "6ed3615cf6a3cb7921a26bc3d59949a789fd2bf8",
+          "file": "vllm/distributed/eplb/eplb_state.py",
+          "symbol": "EplbState.step · 窗口、重排时钟与异步检查",
+          "start": 757,
+          "end": 809,
+          "line": 757,
+          "code": "        # Update the expert load sliding window\n        if not is_dummy:\n            should_record = self._should_record_current_step(log_stats=log_stats)\n            for eplb_model_state in self.model_states.values():\n                if should_record:\n                    eplb_model_state.expert_load_window[\n                        self.expert_load_window_step\n                    ].copy_(eplb_model_state.expert_load_pass)\n                    eplb_model_state.expert_load_pass.zero_()\n\n            if should_record:\n                self.expert_load_window_step += 1\n                if self.expert_load_window_step >= self.expert_load_window_size:\n                    self.expert_load_window_step = 0\n\n        # Step the expert rearrangement step\n        # Note that even if this is a dummy step, we still increment the\n        # rearrangement step and perform rearrangement to ensure all ranks are\n        # performing collective communication.\n        self.expert_rearrangement_step += 1\n\n        if self.is_async:\n            # Run _move_to_workspace if all ranks have finished transferring the\n            # new weights to the intermediate buffer\n            for eplb_model_state in self.model_states.values():\n                # rebalanced must remain consistent amongst all ranks otherwise the\n                # all_reduce in _all_ranks_result_ready will hang\n                if eplb_model_state.rebalanced and self._all_ranks_result_ready(\n                    eplb_model_state\n                ):\n                    eplb_model_state._move_to_workspace(ep_rank=ep_group.rank())\n                    if not self._async_rearrangement_in_progress():\n                        # Start the next interval after the final commit, allowing\n                        # the load window to fill under the new placement.\n                        self.expert_rearrangement_step = 0\n\n        if self.expert_rearrangement_step >= self.expert_rearrangement_step_interval:\n            if self._async_rearrangement_in_progress():\n                if (\n                    self.expert_rearrangement_step\n                    % self.expert_rearrangement_step_interval\n                    == 0\n                ):\n                    self._warn_async_rearrangement_in_progress()\n                # Still performing asynchronous rearrangement; update\n                # should_record (step > step_interval, so always True) and\n                # bail out before the step counter is reset.\n                self._update_layer_should_record(log_stats=log_stats)\n                return\n            self.expert_rearrangement_step = 0\n            self.rearrange()\n\n        self._update_layer_should_record(log_stats=log_stats)",
+          "sourceKey": "b593c96b5a4f8a215776266d",
+          "hash": "fef26f69ac0f2a2acb24a3271d98ca4fae5d48a61ece286f6f277f56a33e8e9a",
+          "url": "https://github.com/vllm-project/vllm/blob/6ed3615cf6a3cb7921a26bc3d59949a789fd2bf8/vllm/distributed/eplb/eplb_state.py#L757-L809"
         }
       ]
     },
@@ -6639,80 +6947,113 @@
       "title": "规划副本数、放置与来源",
       "repo": "ascend",
       "file": "vllm_ascend/distributed/eplb/policy/stair.py",
-      "anchor": "    def plan_sharded_rebalance(",
-      "symbol": "StairEplbPolicy.plan_sharded_rebalance",
-      "summary": "选择 default 或 stair；STAIR 使用时间窗风险、搜索预算和迁移约束产生新布局与来源计划。",
+      "anchor": "    def plan_layer(",
+      "symbol": "StairEplbPolicy.plan_layer",
+      "summary": "STAIR 的层内核心：生成副本数候选，为每个候选计算位置与来源，再比较新旧布局并选优。后台入口圆点负责 IPC 与筛层，本模块直接展开策略本身。",
       "input": "逻辑专家负载、旧布局、预算",
       "output": "目标 placement 与迁移来源",
       "note": "",
       "additional": [
         {
-          "file": "vllm_ascend/distributed/eplb/policy/factory.py",
-          "anchor": "def create_eplb_policy(",
-          "symbol": "create_eplb_policy"
+          "symbol": "incremental_replica_candidates · 生成副本数候选",
+          "scope": "StairEplbPolicy.incremental_replica_candidates",
+          "anchor": "current = cls.placement_replica_counts(",
+          "lines": 30,
+          "before": 0
         },
         {
-          "file": "vllm_ascend/distributed/eplb/policy/stair.py",
-          "anchor": "    def expert_risk(",
-          "symbol": "StairEplbPolicy.expert_risk"
+          "symbol": "lpt_placement · 排序副本与筛选合法 rank",
+          "scope": "StairEplbPolicy.lpt_placement",
+          "anchor": "per_replica_risks =",
+          "lines": 29,
+          "before": 0
+        },
+        {
+          "symbol": "lpt_placement · 比较放入后的 rank 风险",
+          "scope": "StairEplbPolicy.lpt_placement",
+          "anchor": "existing_mask =",
+          "lines": 35,
+          "before": 0
+        },
+        {
+          "symbol": "lpt_placement · 迁移可行性与回退",
+          "scope": "StairEplbPolicy.lpt_placement",
+          "anchor": "if expert_is_incoming:",
+          "occurrence": "last",
+          "lines": 26,
+          "before": 0
+        },
+        {
+          "symbol": "lpt_placement · 对齐槽位并返回迁移来源",
+          "scope": "StairEplbPolicy.lpt_placement",
+          "anchor": "placement = cls._align_target_slots(",
+          "lines": 12,
+          "before": 0
         }
       ],
+      "scope": "StairEplbPolicy.plan_layer",
       "within": "StairEplbPolicy",
-      "lines": 46,
+      "lines": 89,
+      "before": 0,
+      "sourceDisclosure": true,
       "lesson": {
-        "why": "default 和 STAIR 是同一 EPLB 控制面的策略选择。STAIR 不只看平均值，还利用时间窗波动、容量、迁移预算与收益门槛，规划副本数量、位置及来源。",
+        "why": "STAIR 先决定每个专家留几个副本，再决定副本放在哪些 rank，最后验收候选。主函数是 plan_layer；不把进程通信当作重排算法。",
         "steps": [
-          "压缩负载时间窗并计算带权统计。",
-          "在预算内搜索副本数，评估布局与迁移约束。",
-          "输出满足条件的计划；没有新鲜数据或收益不足时可不迁移。"
+          "生成副本数候选。",
+          "逐个候选计算合法放置和迁移来源。",
+          "淘汰变差方案，再选优；无合格变化则保持原布局。"
         ],
-        "formula": "单专家风险近似：riskₑ = μₑ + z·√varₑ（布局评估还涉及相关性与约束）",
-        "example": "示例将两个冷副本槽改放 E1、E5；8 个逻辑专家始终被覆盖，每个进程仍是 3 个物理槽。",
+        "formula": "riskₑ = μₑ + z·√varₑ；不均衡比 = 最忙 rank 负载 / 各 rank 平均负载（越小越好）",
+        "example": "仍看 E1 / E5 热点与每 rank 3 个槽：下面是一次规划的核心顺序。",
         "read": [
-          "主入口看分层规划；补充的 factory 看初始化时的策略选择。",
-          "expert_risk 看单专家风险；完整规划继续读 stair.py 的搜索、placement 与门槛。"
+          "入口圆点：plan_sharded_rebalance → IPC → plan_rebalance → plan_layer。",
+          "源码默认展开 plan_layer；其余折叠按候选 → 放置 → 来源顺序阅读。"
         ],
-        "trap": "",
+        "trap": "候选只是规划结果；权重搬运、前台提交仍在后续模块。",
         "exampleDetails": [
           {
+            "type": "flow",
+            "caption": "层内核心：plan_layer",
+            "steps": [
+              {
+                "title": "候选：incremental_replica_candidates",
+                "text": "在预算内增减专家副本数，保留当前副本数作为候选。"
+              },
+              {
+                "title": "放置：lpt_placement（每个候选）",
+                "text": "按每副本风险从高到低处理；选放入后风险低的合法 rank，同时检查迁移约束。"
+              },
+              {
+                "title": "验收：返回 plan_layer",
+                "text": "平均与 p95 不均衡比都不能变差；合格方案中选平均比最低的，接近时优先少跨节点迁移。"
+              },
+              {
+                "title": "交付：返回 plan_rebalance",
+                "text": "输出目标专家、来源 rank / slot；无合格变化则保持原层布局。"
+              }
+            ]
+          },
+          {
             "type": "table",
-            "caption": "示例布局：每进程槽位 0 / 1 / 2",
+            "caption": "同一例子的目标与来源（示意）",
             "headers": [
-              "global rank",
-              "EP rank",
-              "调整前",
-              "调整后"
+              "新增目标",
+              "权重来源"
             ],
             "rows": [
               [
-                0,
-                0,
-                "E0 / E1 / E2",
-                "E0 / E1 / E2"
+                "global 1 槽2：E4 → E1",
+                "global 0 槽1 的 E1"
               ],
               [
-                1,
-                1,
-                "E2 / E3 / E4",
-                "E2 / E3 / E1"
-              ],
-              [
-                4,
-                2,
-                "E4 / E5 / E6",
-                "E4 / E5 / E6"
-              ],
-              [
-                5,
-                3,
-                "E6 / E7 / E0",
-                "E6 / E7 / E5"
+                "global 5 槽2：E0 → E5",
+                "global 4 槽1 的 E5"
               ]
             ]
           },
           {
             "type": "note",
-            "text": "这里只核对方案合法性与后续数据流；STAIR 还考虑窗口风险、预算和收益门槛。"
+            "text": "示意表用于串联后续搬运，不宣称 STAIR 必然输出此布局；真实结果由整个统计窗口与配置决定。"
           }
         ],
         "exampleContext": {
@@ -6753,54 +7094,93 @@
         "repo": "vllm-project/vllm-ascend",
         "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
         "file": "vllm_ascend/distributed/eplb/policy/stair.py",
-        "symbol": "StairEplbPolicy.plan_sharded_rebalance",
-        "start": 1338,
-        "end": 1385,
-        "line": 1340,
-        "code": "        return merged\n\n    def plan_sharded_rebalance(\n        self,\n        logical_load_values: np.ndarray,\n        current_rank_expert_ids: np.ndarray,\n        last_committed_mean_ratios: np.ndarray,\n        rank_node_ids: np.ndarray,\n        config: StairConfig,\n        cpu_group: torch.distributed.ProcessGroup,\n        sample_counts: np.ndarray | None = None,\n    ) -> StairPlan:\n        \"\"\"Plan round-robin layer shards and gather one stage-local plan.\n\n        Every rank in ``cpu_group`` must call this method with identical model\n        inputs and configuration. The group must contain only the current PP\n        stage's EPLB ranks. All ranks receive and validate the same complete\n        plan; no coordinator rank assembles the result. Input and result shapes\n        follow :meth:`plan_rebalance` and :class:`StairPlan`.\n        \"\"\"\n        group_size = cpu_group.size()\n        local_error: Exception | None = None\n        local_plan_fields: tuple[torch.Tensor, ...] | None = None\n        current: np.ndarray | None = None\n        try:\n            current_array = np.asarray(current_rank_expert_ids)\n            if current_array.ndim != 3:\n                raise ValueError(\"current_rank_expert_ids must be a [layers, ranks, slots] array\")\n            current = current_array\n            num_layers = current_array.shape[0]\n            owned_indices = np.arange(cpu_group.rank(), num_layers, group_size)\n            if owned_indices.size:\n                local_plan = self._plan_in_subprocess(\n                    np.asarray(logical_load_values)[:, owned_indices],\n                    current_array[owned_indices],\n                    np.asarray(last_committed_mean_ratios)[owned_indices],\n                    rank_node_ids,\n                    config,\n                    sample_counts=sample_counts,\n                )\n                if local_plan.imbalance_ratios is None:\n                    raise RuntimeError(\"STAIR planner returned no layer imbalance ratios\")\n                local_plan_fields = (\n                    torch.from_numpy(\n                        np.stack(\n                            (\n                                local_plan.rank_expert_ids,\n                                local_plan.source_rank_ids,",
+        "symbol": "StairEplbPolicy.plan_layer",
+        "start": 1129,
+        "end": 1217,
+        "line": 1129,
+        "code": "    def plan_layer(\n        cls,\n        load_samples: np.ndarray,\n        sample_counts: np.ndarray,\n        current_rank_expert_ids: np.ndarray,\n        rank_node_ids: np.ndarray,\n        config: StairConfig,\n    ) -> LayerPlan | None:\n        \"\"\"Return the best mean- and p95-non-regressing placement for one layer.\n\n        Candidates may not regress mean or p95 imbalance. The lowest predicted\n        mean ratio wins; ratios within the internal absolute tolerance are tied.\n        Ties minimize cross-node migrations, same-node remote migrations,\n        target expert IDs, source rank IDs, then source slot IDs. Return ``None``\n        when no candidate is accepted or the winner keeps the current placement.\n        \"\"\"\n        current_placement = np.asarray(current_rank_expert_ids)\n        current_imbalance = cls.placement_imbalance(load_samples, sample_counts, current_placement)\n        means, variances, covariance = cls.weighted_moments(load_samples, sample_counts)\n        risks = cls.expert_risk(means, variances, config.z_score)\n        node_ids = np.asarray(rank_node_ids)\n        num_ranks = current_placement.shape[0]\n        scored_candidates = []\n        migration_feasibility_cache: dict[tuple[tuple[int, int], ...], bool] = {(): True}\n\n        max_replica_changes = current_placement.size - len(risks)\n        if config.rank_transfer_limit != -1:\n            max_replica_changes = min(max_replica_changes, num_ranks * config.rank_transfer_limit)\n        replica_candidates = cls.incremental_replica_candidates(\n            risks,\n            current_placement,\n            num_ranks,\n            max_replica_changes,\n            num_stages=config.replica_search_num_stages,\n            budget_radius=config.replica_search_radius,\n            beam_size=config.replica_search_beam_size,\n        )\n        for replicas in replica_candidates:\n            placement = cls.lpt_placement(\n                means,\n                variances,\n                covariance,\n                replicas,\n                num_ranks,\n                config.z_score,\n                current_rank_expert_ids=current_placement,\n                rank_node_ids=node_ids,\n                rank_transfer_limit=config.rank_transfer_limit,\n                cross_node_transfer_limit=config.cross_node_transfer_limit,\n                backtrack_limit=config.placement_search_backtrack_limit,\n                migration_feasibility_cache=migration_feasibility_cache,\n            )\n            if placement is None:\n                continue\n            predicted_imbalance = cls.placement_imbalance(load_samples, sample_counts, placement.rank_expert_ids)\n            if (\n                predicted_imbalance.mean_ratio > current_imbalance.mean_ratio\n                or predicted_imbalance.p95_ratio > current_imbalance.p95_ratio\n            ):\n                continue\n\n            dst_rank_ids = np.arange(num_ranks)[:, None]\n            remote = placement.source_rank_ids != dst_rank_ids\n            cross_node = remote & (node_ids[placement.source_rank_ids] != node_ids[:, None])\n            cross_node_migrations = int(cross_node.sum())\n            same_node_remote_migrations = int(remote.sum() - cross_node_migrations)\n            # The remaining fields make equal-cost plans deterministic.\n            tie_key = (\n                cross_node_migrations,\n                same_node_remote_migrations,\n                tuple(placement.rank_expert_ids.ravel()),\n                tuple(placement.source_rank_ids.ravel()),\n                tuple(placement.source_slot_ids.ravel()),\n            )\n            candidate_plan = LayerPlan(placement, predicted_imbalance)\n            scored_candidates.append((predicted_imbalance.mean_ratio, tie_key, candidate_plan))\n\n        if not scored_candidates:\n            return None\n        minimum_mean_ratio = min(mean_ratio for mean_ratio, *_ in scored_candidates)\n        tied_candidates = [\n            candidate\n            for candidate in scored_candidates\n            if candidate[0] <= minimum_mean_ratio + _MEAN_RATIO_TIE_TOLERANCE\n        ]\n        _, _, selected_plan = min(tied_candidates, key=lambda candidate: candidate[1])\n        if np.array_equal(selected_plan.placement.rank_expert_ids, current_placement):\n            return None\n        return selected_plan",
         "sourceKey": "4a84d9d7714f1bff97c256f1",
-        "hash": "35607670286920b30ade7b5c9febbc791b150a9f6e0b62becdd9a4cc1c1fa773",
-        "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1338-L1385"
+        "hash": "e1aca6b12f97b7b2e4d1394a641a1496fe2d01362b600d4f13c960e3263e4aa9",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1129-L1217"
       },
       "sources": [
         {
           "repo": "vllm-project/vllm-ascend",
           "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
           "file": "vllm_ascend/distributed/eplb/policy/stair.py",
-          "symbol": "StairEplbPolicy.plan_sharded_rebalance",
-          "start": 1338,
-          "end": 1385,
-          "line": 1340,
-          "code": "        return merged\n\n    def plan_sharded_rebalance(\n        self,\n        logical_load_values: np.ndarray,\n        current_rank_expert_ids: np.ndarray,\n        last_committed_mean_ratios: np.ndarray,\n        rank_node_ids: np.ndarray,\n        config: StairConfig,\n        cpu_group: torch.distributed.ProcessGroup,\n        sample_counts: np.ndarray | None = None,\n    ) -> StairPlan:\n        \"\"\"Plan round-robin layer shards and gather one stage-local plan.\n\n        Every rank in ``cpu_group`` must call this method with identical model\n        inputs and configuration. The group must contain only the current PP\n        stage's EPLB ranks. All ranks receive and validate the same complete\n        plan; no coordinator rank assembles the result. Input and result shapes\n        follow :meth:`plan_rebalance` and :class:`StairPlan`.\n        \"\"\"\n        group_size = cpu_group.size()\n        local_error: Exception | None = None\n        local_plan_fields: tuple[torch.Tensor, ...] | None = None\n        current: np.ndarray | None = None\n        try:\n            current_array = np.asarray(current_rank_expert_ids)\n            if current_array.ndim != 3:\n                raise ValueError(\"current_rank_expert_ids must be a [layers, ranks, slots] array\")\n            current = current_array\n            num_layers = current_array.shape[0]\n            owned_indices = np.arange(cpu_group.rank(), num_layers, group_size)\n            if owned_indices.size:\n                local_plan = self._plan_in_subprocess(\n                    np.asarray(logical_load_values)[:, owned_indices],\n                    current_array[owned_indices],\n                    np.asarray(last_committed_mean_ratios)[owned_indices],\n                    rank_node_ids,\n                    config,\n                    sample_counts=sample_counts,\n                )\n                if local_plan.imbalance_ratios is None:\n                    raise RuntimeError(\"STAIR planner returned no layer imbalance ratios\")\n                local_plan_fields = (\n                    torch.from_numpy(\n                        np.stack(\n                            (\n                                local_plan.rank_expert_ids,\n                                local_plan.source_rank_ids,",
+          "symbol": "StairEplbPolicy.plan_layer",
+          "start": 1129,
+          "end": 1217,
+          "line": 1129,
+          "code": "    def plan_layer(\n        cls,\n        load_samples: np.ndarray,\n        sample_counts: np.ndarray,\n        current_rank_expert_ids: np.ndarray,\n        rank_node_ids: np.ndarray,\n        config: StairConfig,\n    ) -> LayerPlan | None:\n        \"\"\"Return the best mean- and p95-non-regressing placement for one layer.\n\n        Candidates may not regress mean or p95 imbalance. The lowest predicted\n        mean ratio wins; ratios within the internal absolute tolerance are tied.\n        Ties minimize cross-node migrations, same-node remote migrations,\n        target expert IDs, source rank IDs, then source slot IDs. Return ``None``\n        when no candidate is accepted or the winner keeps the current placement.\n        \"\"\"\n        current_placement = np.asarray(current_rank_expert_ids)\n        current_imbalance = cls.placement_imbalance(load_samples, sample_counts, current_placement)\n        means, variances, covariance = cls.weighted_moments(load_samples, sample_counts)\n        risks = cls.expert_risk(means, variances, config.z_score)\n        node_ids = np.asarray(rank_node_ids)\n        num_ranks = current_placement.shape[0]\n        scored_candidates = []\n        migration_feasibility_cache: dict[tuple[tuple[int, int], ...], bool] = {(): True}\n\n        max_replica_changes = current_placement.size - len(risks)\n        if config.rank_transfer_limit != -1:\n            max_replica_changes = min(max_replica_changes, num_ranks * config.rank_transfer_limit)\n        replica_candidates = cls.incremental_replica_candidates(\n            risks,\n            current_placement,\n            num_ranks,\n            max_replica_changes,\n            num_stages=config.replica_search_num_stages,\n            budget_radius=config.replica_search_radius,\n            beam_size=config.replica_search_beam_size,\n        )\n        for replicas in replica_candidates:\n            placement = cls.lpt_placement(\n                means,\n                variances,\n                covariance,\n                replicas,\n                num_ranks,\n                config.z_score,\n                current_rank_expert_ids=current_placement,\n                rank_node_ids=node_ids,\n                rank_transfer_limit=config.rank_transfer_limit,\n                cross_node_transfer_limit=config.cross_node_transfer_limit,\n                backtrack_limit=config.placement_search_backtrack_limit,\n                migration_feasibility_cache=migration_feasibility_cache,\n            )\n            if placement is None:\n                continue\n            predicted_imbalance = cls.placement_imbalance(load_samples, sample_counts, placement.rank_expert_ids)\n            if (\n                predicted_imbalance.mean_ratio > current_imbalance.mean_ratio\n                or predicted_imbalance.p95_ratio > current_imbalance.p95_ratio\n            ):\n                continue\n\n            dst_rank_ids = np.arange(num_ranks)[:, None]\n            remote = placement.source_rank_ids != dst_rank_ids\n            cross_node = remote & (node_ids[placement.source_rank_ids] != node_ids[:, None])\n            cross_node_migrations = int(cross_node.sum())\n            same_node_remote_migrations = int(remote.sum() - cross_node_migrations)\n            # The remaining fields make equal-cost plans deterministic.\n            tie_key = (\n                cross_node_migrations,\n                same_node_remote_migrations,\n                tuple(placement.rank_expert_ids.ravel()),\n                tuple(placement.source_rank_ids.ravel()),\n                tuple(placement.source_slot_ids.ravel()),\n            )\n            candidate_plan = LayerPlan(placement, predicted_imbalance)\n            scored_candidates.append((predicted_imbalance.mean_ratio, tie_key, candidate_plan))\n\n        if not scored_candidates:\n            return None\n        minimum_mean_ratio = min(mean_ratio for mean_ratio, *_ in scored_candidates)\n        tied_candidates = [\n            candidate\n            for candidate in scored_candidates\n            if candidate[0] <= minimum_mean_ratio + _MEAN_RATIO_TIE_TOLERANCE\n        ]\n        _, _, selected_plan = min(tied_candidates, key=lambda candidate: candidate[1])\n        if np.array_equal(selected_plan.placement.rank_expert_ids, current_placement):\n            return None\n        return selected_plan",
           "sourceKey": "4a84d9d7714f1bff97c256f1",
-          "hash": "35607670286920b30ade7b5c9febbc791b150a9f6e0b62becdd9a4cc1c1fa773",
-          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1338-L1385"
-        },
-        {
-          "repo": "vllm-project/vllm-ascend",
-          "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
-          "file": "vllm_ascend/distributed/eplb/policy/factory.py",
-          "symbol": "create_eplb_policy",
-          "start": 8,
-          "end": 17,
-          "line": 10,
-          "code": "\n\ndef create_eplb_policy(policy: str, stair_config: StairConfig) -> AbstractEplbPolicy:\n    \"\"\"Create the configured Ascend EPLB policy.\"\"\"\n    if policy == \"default\":\n        return DefaultEplbPolicy()\n    if policy == \"stair\":\n        return StairEplbPolicy(stair_config)\n    raise ValueError(f\"Unsupported EPLB policy: {policy!r}\")\n",
-          "sourceKey": "4f9e9f309109e8141650b3ef",
-          "hash": "02e7b9fc02d3c2767162147d5ff3e6373efe816e34c63ad973f13d13d2f19ea3",
-          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/factory.py#L8-L17"
+          "hash": "e1aca6b12f97b7b2e4d1394a641a1496fe2d01362b600d4f13c960e3263e4aa9",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1129-L1217"
         },
         {
           "repo": "vllm-project/vllm-ascend",
           "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
           "file": "vllm_ascend/distributed/eplb/policy/stair.py",
-          "symbol": "StairEplbPolicy.expert_risk",
-          "start": 378,
-          "end": 425,
-          "line": 380,
-          "code": "\n    @staticmethod\n    def expert_risk(expert_means: np.ndarray, expert_variances: np.ndarray, z_score: float) -> np.ndarray:\n        \"\"\"Return ``mean + z_score * sqrt(variance)`` for each expert.\"\"\"\n        averages = np.asarray(expert_means, dtype=np.float64)\n        variances = np.asarray(expert_variances, dtype=np.float64)\n        if (\n            averages.ndim != 1\n            or variances.shape != averages.shape\n            or not np.all(np.isfinite(averages))\n            or not np.all(np.isfinite(variances))\n            or np.any(averages < 0)\n            or np.any(variances < 0)\n            or not np.isfinite(z_score)\n            or z_score < 0\n        ):\n            raise ValueError(\"STAIR expert moments and z-score must be finite and non-negative\")\n        return averages + z_score * np.sqrt(variances)\n\n    @classmethod\n    def gated_layer_imbalance(\n        cls,\n        load_samples: np.ndarray,\n        sample_counts: np.ndarray,\n        current_rank_expert_ids: np.ndarray,\n        last_committed_mean_ratio: float | None,\n        config: StairConfig,\n        current_imbalance: PlacementImbalance | None = None,\n    ) -> PlacementImbalance | None:\n        \"\"\"Return current imbalance when a layer passes load and hysteresis gates.\n\n        Loads are ``[bins, experts]``, counts are ``[bins]``, and placement is\n        ``[ranks, slots]``. ``last_committed_mean_ratio`` is the prediction saved\n        only after a real placement commit; ``None`` or NaN means no anchor yet.\n        Return the current imbalance for a nonzero window without an anchor or\n        when either threshold fires; return ``None`` for an all-zero window or\n        when neither threshold fires.\n        \"\"\"\n        values = np.asarray(load_samples, dtype=np.float64)\n        if current_imbalance is None:\n            current_imbalance = cls.placement_imbalance(values, sample_counts, current_rank_expert_ids)\n        if not np.any(values):\n            return None\n        if last_committed_mean_ratio is None or np.isnan(last_committed_mean_ratio):\n            return current_imbalance\n        if not np.isfinite(last_committed_mean_ratio) or last_committed_mean_ratio < 1:\n            raise ValueError(\"last_committed_mean_ratio must be NaN or a finite ratio no smaller than one\")\n",
+          "symbol": "incremental_replica_candidates · 生成副本数候选",
+          "start": 612,
+          "end": 641,
+          "line": 612,
+          "code": "        current = cls.placement_replica_counts(current_placement, len(risks))\n        score = lambda replicas: float(np.max(risks / replicas))\n        targets = cls.replica_candidates(\n            risks,\n            current_placement.size,\n            num_ranks,\n            num_stages=num_stages,\n            budget_radius=budget_radius,\n            beam_size=beam_size,\n            candidate_score=score,\n        )\n        candidates = {tuple(current): current.copy()}\n        for target in targets:\n            candidate = current.copy()\n            for _ in range(max_replica_changes):\n                receivers = np.flatnonzero(candidate < target)\n                donors = np.flatnonzero(candidate > target)\n                if not receivers.size or not donors.size:\n                    break\n                receiver = min(receivers, key=lambda expert: (-risks[expert] / candidate[expert], expert))\n                donor = min(donors, key=lambda expert: (risks[expert] / (candidate[expert] - 1), expert))\n                candidate = candidate.copy()\n                candidate[receiver] += 1\n                candidate[donor] -= 1\n                candidates[tuple(candidate)] = candidate\n        ordered = sorted(candidates.values(), key=lambda replicas: (score(replicas), tuple(replicas)))\n        selected = ordered[:beam_size]\n        if not any(np.array_equal(candidate, current) for candidate in selected):\n            selected[-1] = current\n        return selected",
           "sourceKey": "4a84d9d7714f1bff97c256f1",
-          "hash": "6fd28e4231825a3a423289ffc571656da48019d01032a317a936c2d49e0b8463",
-          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L378-L425"
+          "hash": "67faffb95937e858939dbf27d2a723f2e6a9000c66e5ca5e7bb524bc4cf86d55",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L612-L641"
+        },
+        {
+          "repo": "vllm-project/vllm-ascend",
+          "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+          "file": "vllm_ascend/distributed/eplb/policy/stair.py",
+          "symbol": "lpt_placement · 排序副本与筛选合法 rank",
+          "start": 989,
+          "end": 1017,
+          "line": 989,
+          "code": "        per_replica_risks = cls.expert_risk(means, variances, z_score) / replicas\n        experts_by_descending_replica_risk = sorted(\n            range(num_experts), key=lambda expert: (-per_replica_risks[expert], expert)\n        )\n\n        replica_order = [expert for expert in experts_by_descending_replica_risk for _ in range(replicas[expert])]\n        decisions: list[_PlacementDecision] = []\n        replica_index = 0\n        backtracks_used = 0\n\n        def undo_placement(rank_id: int, slot: int, previous_state: tuple[float, float, float]) -> None:\n            expert = placement[rank_id, slot]\n            if not current_has_expert[rank_id, expert]:\n                assert incoming_demands.pop() == (rank_id, expert)\n                incoming_counts[rank_id] -= 1\n            placed_has_expert[rank_id, expert] = False\n            placement[rank_id, slot] = -1\n            rank_sizes[rank_id] -= 1\n            rank_means[rank_id] = previous_state[0]\n            rank_variances[rank_id] = previous_state[1]\n            rank_variance_scales[rank_id] = previous_state[2]\n\n        while replica_index < len(replica_order):\n            expert = replica_order[replica_index]\n            if len(decisions) == replica_index:\n                valid_ranks = (rank_sizes < slots_per_rank) & ~placed_has_expert[:, expert]\n                if rank_transfer_limit != -1:\n                    valid_ranks &= current_has_expert[:, expert] | (incoming_counts < rank_transfer_limit)\n                rank_ids = np.flatnonzero(valid_ranks)",
+          "sourceKey": "4a84d9d7714f1bff97c256f1",
+          "hash": "55556fd036397816577ec16ac0425dc2ddbbf931e76a96772a4eb241bc09b0d9",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L989-L1017"
+        },
+        {
+          "repo": "vllm-project/vllm-ascend",
+          "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+          "file": "vllm_ascend/distributed/eplb/policy/stair.py",
+          "symbol": "lpt_placement · 比较放入后的 rank 风险",
+          "start": 1018,
+          "end": 1052,
+          "line": 1018,
+          "code": "                existing_mask = slot_ids[None, :] < rank_sizes[rank_ids, None]\n                existing_experts = np.where(existing_mask, placement[rank_ids], 0)\n                covariance_increments = scaled_covariance[expert, existing_experts] * existing_mask\n                variance_increments = scaled_variances[expert] + covariance_increments.sum(axis=1)\n                updated_variances = rank_variances[rank_ids] + variance_increments\n                updated_scales = (\n                    rank_variance_scales[rank_ids]\n                    + abs(scaled_variances[expert])\n                    + np.abs(covariance_increments).sum(axis=1)\n                )\n                num_rank_experts = rank_sizes[rank_ids] + 1\n                num_terms = num_rank_experts * (num_rank_experts + 1) // 2\n                roundoff_tolerances = (\n                    _VARIANCE_ROUNDOFF_SAFETY_FACTOR\n                    * num_terms\n                    * np.finfo(np.float64).eps\n                    * np.maximum(updated_scales, np.finfo(np.float64).tiny)\n                )\n                if np.any(updated_variances < -roundoff_tolerances):\n                    raise ValueError(\"expert covariance produces a negative rank variance\")\n                updated_variances = np.maximum(updated_variances, 0.0)\n                updated_means = rank_means[rank_ids] + means[expert] / replicas[expert]\n                updated_risks = updated_means + z_score * np.sqrt(updated_variances)\n                rank_choices = sorted(\n                    (\n                        float(risk),\n                        int(rank_id),\n                        float(updated_mean),\n                        float(updated_variance),\n                        float(updated_scale),\n                    )\n                    for risk, rank_id, updated_mean, updated_variance, updated_scale in zip(\n                        updated_risks, rank_ids, updated_means, updated_variances, updated_scales\n                    )\n                )",
+          "sourceKey": "4a84d9d7714f1bff97c256f1",
+          "hash": "a6c4e9cb3388e91aafe0e6f1cc5477d7f119ea2f6282b37b83ced75d753defef",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1018-L1052"
+        },
+        {
+          "repo": "vllm-project/vllm-ascend",
+          "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+          "file": "vllm_ascend/distributed/eplb/policy/stair.py",
+          "symbol": "lpt_placement · 迁移可行性与回退",
+          "start": 1073,
+          "end": 1098,
+          "line": 1073,
+          "code": "                if expert_is_incoming:\n                    migration_key = tuple(sorted(incoming_demands))\n                    cached_feasibility = migration_feasibility_cache.get(migration_key)\n                    if cached_feasibility is None:\n                        sources_are_feasible = cls._has_feasible_migration_sources(\n                            incoming_demands,\n                            rank_transfer_limit,\n                            cross_node_transfer_limit,\n                            source_candidates,\n                            compact_node_ids,\n                            num_nodes,\n                        )\n                        migration_feasibility_cache[migration_key] = sources_are_feasible\n                    else:\n                        sources_are_feasible = cached_feasibility\n                budget_exhausted = (\n                    sources_are_feasible and decision.tried_feasible_choice and backtracks_used == backtrack_limit\n                )\n                if not sources_are_feasible or budget_exhausted:\n                    undo_placement(rank_id, slot, previous_state)\n                    if budget_exhausted:\n                        return None\n                    continue\n                if decision.tried_feasible_choice:\n                    backtracks_used += 1\n                else:",
+          "sourceKey": "4a84d9d7714f1bff97c256f1",
+          "hash": "7be9ce18020cef3487117d873b66e80d0d23447fd9b1e30435d596d4098bfd90",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1073-L1098"
+        },
+        {
+          "repo": "vllm-project/vllm-ascend",
+          "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+          "file": "vllm_ascend/distributed/eplb/policy/stair.py",
+          "symbol": "lpt_placement · 对齐槽位并返回迁移来源",
+          "start": 1115,
+          "end": 1126,
+          "line": 1115,
+          "code": "        placement = cls._align_target_slots(current_placement, placement)\n        sources = migration_sources(\n            current_placement,\n            placement,\n            rank_transfer_limit,\n            cross_node_transfer_limit,\n            expert_sources,\n            node_ids,\n        )\n        assert sources is not None\n        source_slots = cls._source_slots(current_placement, placement, sources)\n        return PlacementPlan(placement, sources, source_slots)",
+          "sourceKey": "4a84d9d7714f1bff97c256f1",
+          "hash": "04a43b3f153e590c3b30bd2d9aeb0f32c916a1e601fa46863007235262890055",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1115-L1126"
         }
       ]
     },
@@ -43611,7 +43991,7 @@
     {
       "id": "eplb-worker-policy",
       "title": "后台循环 → STAIR 规划",
-      "description": "展开 STAIR 异步自定义统计分支；default 的上游策略接口已发生版本变化，不将上游两参数调用硬接到 STAIR 多参数方法。",
+      "description": "本圆点负责后台 → IPC → 筛层 → plan_layer 入口。下一模块展开核心策略；这里不提前返回 StairPlan。default 的上游策略接口已发生版本变化，不硬接到 STAIR 多参数方法。",
       "scope": "MRv2 EPLB，沿用 stage 0 EP4、逻辑 E8 + 冗余4的扩展。重点走 STAIR 异步自定义统计路径；default / 同步仅给分支入口。注意固定两份 SHA 的提交挂点不匹配：Ascend patch 读取模块级 _eplb_state._move_to_workspace，而本站上游将它定义为 EplbModelState 方法。橙色接口对照不是调用，不能据本图声称两份快照可直接组合运行。",
       "boundary": {
         "from": "async",
@@ -43840,7 +44220,7 @@
             "hash": "4408c129910a212246ed4830f4502c58c3b02e05301eb04ab87817edb4327709",
             "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1219-L1224"
           },
-          "purpose": "本段到此结果；继续主图下一圆点。",
+          "purpose": "按负载门槛筛层、排序后，调用本层核心规划。",
           "type": "function",
           "sources": [
             {
@@ -43848,20 +44228,54 @@
               "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
               "file": "vllm_ascend/distributed/eplb/policy/stair.py",
               "symbol": "StairEplbPolicy.plan_rebalance",
-              "start": 1316,
-              "end": 1323,
-              "line": 1316,
-              "code": "        return StairPlan(\n            rank_expert_ids=rank_expert_ids,\n            source_rank_ids=source_rank_ids,\n            source_slot_ids=source_slot_ids,\n            predicted_mean_ratios=predicted_mean_ratios,\n            imbalance_ratios=imbalance_ratios,\n        )\n",
+              "start": 1219,
+              "end": 1224,
+              "line": 1220,
+              "code": "    @classmethod\n    def plan_rebalance(\n        cls,\n        logical_load_values: np.ndarray,\n        current_rank_expert_ids: np.ndarray,\n        last_committed_mean_ratios: np.ndarray,",
               "sourceKey": "4a84d9d7714f1bff97c256f1",
-              "hash": "2418dc4f37b89f09271a55fc0184e6c8d3780b1437f41d483b11fce64f904bdc",
-              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1316-L1323"
+              "hash": "4408c129910a212246ed4830f4502c58c3b02e05301eb04ab87817edb4327709",
+              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1219-L1224"
+            }
+          ]
+        },
+        {
+          "id": "n7",
+          "row": 7,
+          "definition": {
+            "repo": "vllm-project/vllm-ascend",
+            "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+            "file": "vllm_ascend/distributed/eplb/policy/stair.py",
+            "symbol": "StairEplbPolicy.plan_layer",
+            "start": 1128,
+            "end": 1133,
+            "line": 1129,
+            "code": "    @classmethod\n    def plan_layer(\n        cls,\n        load_samples: np.ndarray,\n        sample_counts: np.ndarray,\n        current_rank_expert_ids: np.ndarray,",
+            "sourceKey": "4a84d9d7714f1bff97c256f1",
+            "hash": "ae36354b00955cb3f32dbc93a69439151c465ee69f557090f7c764c4e3c75a6e",
+            "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1128-L1133"
+          },
+          "purpose": "进入层内策略；副本候选、放置和验收在当前模块展开。",
+          "type": "function",
+          "sources": [
+            {
+              "repo": "vllm-project/vllm-ascend",
+              "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+              "file": "vllm_ascend/distributed/eplb/policy/stair.py",
+              "symbol": "StairEplbPolicy.plan_layer",
+              "start": 1129,
+              "end": 1136,
+              "line": 1129,
+              "code": "    def plan_layer(\n        cls,\n        load_samples: np.ndarray,\n        sample_counts: np.ndarray,\n        current_rank_expert_ids: np.ndarray,\n        rank_node_ids: np.ndarray,\n        config: StairConfig,\n    ) -> LayerPlan | None:",
+              "sourceKey": "4a84d9d7714f1bff97c256f1",
+              "hash": "ff202903be631b003f0a93f86d50e48f3e9c8075578bf57a31cb6f3dfb3b42bb",
+              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1129-L1136"
             }
           ],
           "terminal": {
             "description": "本段到此模块结束；继续主图下一个圆点。",
             "steps": [
               {
-                "title": "本段结果",
+                "title": "层内核心入口",
                 "role": "result",
                 "note": "此处给出当前步骤进入下一步骤或沿栈返回的固定源码依据。",
                 "sourceIndex": 0
@@ -44161,6 +44575,57 @@
               }
             ]
           }
+        },
+        {
+          "from": "n6",
+          "to": "n7",
+          "label": "调用",
+          "kind": "call",
+          "sources": [
+            {
+              "repo": "vllm-project/vllm-ascend",
+              "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+              "file": "vllm_ascend/distributed/eplb/policy/stair.py",
+              "symbol": "StairEplbPolicy.plan_rebalance",
+              "start": 1288,
+              "end": 1297,
+              "line": 1288,
+              "code": "            gated_imbalance = cls.gated_layer_imbalance(\n                load_bins[:, layer_id],\n                bin_sample_counts,\n                current[layer_id],\n                anchors[layer_id],\n                config,\n                current_imbalance,\n            )\n            if gated_imbalance is None:\n                continue",
+              "sourceKey": "4a84d9d7714f1bff97c256f1",
+              "hash": "4d1e669eec46b781d94d54458eda8adbde2c9407197b6d56dae6c6ebffe15563",
+              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1288-L1297"
+            },
+            {
+              "repo": "vllm-project/vllm-ascend",
+              "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+              "file": "vllm_ascend/distributed/eplb/policy/stair.py",
+              "symbol": "StairEplbPolicy.plan_rebalance",
+              "start": 1303,
+              "end": 1306,
+              "line": 1303,
+              "code": "        for _, _, layer_id in sorted(layer_priority_keys):\n            layer_plan = cls.plan_layer(load_bins[:, layer_id], bin_sample_counts, current[layer_id], node_ids, config)\n            if layer_plan is None:\n                continue",
+              "sourceKey": "4a84d9d7714f1bff97c256f1",
+              "hash": "21c364791a748e70a29b79a1859c1cffc58099e822f0e884c3def7c24e689f0e",
+              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1303-L1306"
+            }
+          ],
+          "reading": {
+            "summary": "当前步骤通过以下固定源码推进到下一步骤，关系类型区分调用、分发和返回。",
+            "steps": [
+              {
+                "title": "筛选待调整层",
+                "role": "implementation",
+                "note": "此处给出当前步骤进入下一步骤或沿栈返回的固定源码依据。",
+                "sourceIndex": 0
+              },
+              {
+                "title": "按优先级进入 plan_layer",
+                "role": "callsite",
+                "note": "此处给出当前步骤进入下一步骤或沿栈返回的固定源码依据。",
+                "sourceIndex": 1
+              }
+            ]
+          }
         }
       ]
     },
@@ -44183,6 +44648,40 @@
             "repo": "vllm-project/vllm-ascend",
             "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
             "file": "vllm_ascend/distributed/eplb/policy/stair.py",
+            "symbol": "StairEplbPolicy.plan_layer",
+            "start": 1128,
+            "end": 1133,
+            "line": 1129,
+            "code": "    @classmethod\n    def plan_layer(\n        cls,\n        load_samples: np.ndarray,\n        sample_counts: np.ndarray,\n        current_rank_expert_ids: np.ndarray,",
+            "sourceKey": "4a84d9d7714f1bff97c256f1",
+            "hash": "ae36354b00955cb3f32dbc93a69439151c465ee69f557090f7c764c4e3c75a6e",
+            "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1128-L1133"
+          },
+          "purpose": "本层无可用变化返回 None；选中方案则返回 selected_plan。",
+          "type": "function",
+          "sources": [
+            {
+              "repo": "vllm-project/vllm-ascend",
+              "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+              "file": "vllm_ascend/distributed/eplb/policy/stair.py",
+              "symbol": "StairEplbPolicy.plan_layer",
+              "start": 1128,
+              "end": 1133,
+              "line": 1129,
+              "code": "    @classmethod\n    def plan_layer(\n        cls,\n        load_samples: np.ndarray,\n        sample_counts: np.ndarray,\n        current_rank_expert_ids: np.ndarray,",
+              "sourceKey": "4a84d9d7714f1bff97c256f1",
+              "hash": "ae36354b00955cb3f32dbc93a69439151c465ee69f557090f7c764c4e3c75a6e",
+              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1128-L1133"
+            }
+          ]
+        },
+        {
+          "id": "n1",
+          "row": 1,
+          "definition": {
+            "repo": "vllm-project/vllm-ascend",
+            "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+            "file": "vllm_ascend/distributed/eplb/policy/stair.py",
             "symbol": "StairEplbPolicy.plan_rebalance",
             "start": 1219,
             "end": 1224,
@@ -44192,7 +44691,7 @@
             "hash": "4408c129910a212246ed4830f4502c58c3b02e05301eb04ab87817edb4327709",
             "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1219-L1224"
           },
-          "purpose": "规划结果经 IPC 返回并在各 rank 汇总 / 校验。",
+          "purpose": "汇总各层目标与来源，再经 IPC 返回并汇总层分片。",
           "type": "state",
           "sources": [
             {
@@ -44209,11 +44708,11 @@
               "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1219-L1224"
             }
           ],
-          "title": "STAIR 计划沿原路径返回"
+          "title": "汇总 StairPlan：沿原路径返回"
         },
         {
-          "id": "n1",
-          "row": 1,
+          "id": "n2",
+          "row": 2,
           "definition": {
             "repo": "vllm-project/vllm-ascend",
             "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
@@ -44246,8 +44745,8 @@
           ]
         },
         {
-          "id": "n2",
-          "row": 2,
+          "id": "n3",
+          "row": 3,
           "definition": {
             "repo": "vllm-project/vllm-ascend",
             "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
@@ -44280,8 +44779,8 @@
           ]
         },
         {
-          "id": "n3",
-          "row": 3,
+          "id": "n4",
+          "row": 4,
           "definition": {
             "repo": "vllm-project/vllm-ascend",
             "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
@@ -44314,8 +44813,8 @@
           ]
         },
         {
-          "id": "n4",
-          "row": 4,
+          "id": "n5",
+          "row": 5,
           "definition": {
             "repo": "vllm-project/vllm-ascend",
             "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
@@ -44348,8 +44847,8 @@
           ]
         },
         {
-          "id": "n5",
-          "row": 5,
+          "id": "n6",
+          "row": 6,
           "definition": {
             "repo": "vllm-project/vllm-ascend",
             "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
@@ -44397,9 +44896,74 @@
         {
           "from": "n0",
           "to": "n1",
+          "label": "返回外层规划",
+          "kind": "return",
+          "sources": [
+            {
+              "repo": "vllm-project/vllm-ascend",
+              "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+              "file": "vllm_ascend/distributed/eplb/policy/stair.py",
+              "symbol": "StairEplbPolicy.plan_layer",
+              "start": 1215,
+              "end": 1217,
+              "line": 1215,
+              "code": "        if np.array_equal(selected_plan.placement.rank_expert_ids, current_placement):\n            return None\n        return selected_plan",
+              "sourceKey": "4a84d9d7714f1bff97c256f1",
+              "hash": "b744905a979a7684db28aec8845c2a71a3dfad401b777f3ae15c688c9ccb4695",
+              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1215-L1217"
+            },
+            {
+              "repo": "vllm-project/vllm-ascend",
+              "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+              "file": "vllm_ascend/distributed/eplb/policy/stair.py",
+              "symbol": "StairEplbPolicy.plan_rebalance",
+              "start": 1304,
+              "end": 1309,
+              "line": 1304,
+              "code": "            layer_plan = cls.plan_layer(load_bins[:, layer_id], bin_sample_counts, current[layer_id], node_ids, config)\n            if layer_plan is None:\n                continue\n            rank_expert_ids[layer_id] = layer_plan.placement.rank_expert_ids\n            source_rank_ids[layer_id] = layer_plan.placement.source_rank_ids\n            source_slot_ids[layer_id] = layer_plan.placement.source_slot_ids",
+              "sourceKey": "4a84d9d7714f1bff97c256f1",
+              "hash": "78aaa1fad3500619f3010296620b2c709aba7a0576784cb8cd4b0ed31ca2993f",
+              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1304-L1309"
+            }
+          ],
+          "reading": {
+            "summary": "当前步骤通过以下固定源码推进到下一步骤，关系类型区分调用、分发和返回。",
+            "steps": [
+              {
+                "title": "本层返回",
+                "role": "result",
+                "note": "此处给出当前步骤进入下一步骤或沿栈返回的固定源码依据。",
+                "sourceIndex": 0
+              },
+              {
+                "title": "调用方接收；None 则跳过本层",
+                "role": "resume",
+                "note": "此处给出当前步骤进入下一步骤或沿栈返回的固定源码依据。",
+                "display": "link",
+                "sourceIndex": 1
+              }
+            ]
+          }
+        },
+        {
+          "from": "n1",
+          "to": "n2",
           "label": "返回策略入口",
           "kind": "return",
           "sources": [
+            {
+              "repo": "vllm-project/vllm-ascend",
+              "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+              "file": "vllm_ascend/distributed/eplb/policy/stair.py",
+              "symbol": "StairEplbPolicy.plan_rebalance",
+              "start": 1316,
+              "end": 1322,
+              "line": 1316,
+              "code": "        return StairPlan(\n            rank_expert_ids=rank_expert_ids,\n            source_rank_ids=source_rank_ids,\n            source_slot_ids=source_slot_ids,\n            predicted_mean_ratios=predicted_mean_ratios,\n            imbalance_ratios=imbalance_ratios,\n        )",
+              "sourceKey": "4a84d9d7714f1bff97c256f1",
+              "hash": "dd3bfda677f8557192c52a2dfe2831c16dcd33700ce67ed7f5b937cfdb329bf4",
+              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/eplb/policy/stair.py#L1316-L1322"
+            },
             {
               "repo": "vllm-project/vllm-ascend",
               "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
@@ -44444,32 +45008,38 @@
             "summary": "当前步骤通过以下固定源码推进到下一步骤，关系类型区分调用、分发和返回。",
             "steps": [
               {
-                "title": "子进程发送响应",
-                "role": "resume",
+                "title": "汇总策略结果",
+                "role": "result",
                 "note": "此处给出当前步骤进入下一步骤或沿栈返回的固定源码依据。",
-                "display": "link",
                 "sourceIndex": 0
               },
               {
-                "title": "父进程接回计划",
+                "title": "子进程发送响应",
                 "role": "resume",
                 "note": "此处给出当前步骤进入下一步骤或沿栈返回的固定源码依据。",
                 "display": "link",
                 "sourceIndex": 1
               },
               {
-                "title": "层分片汇总校验后返回",
+                "title": "父进程接回计划",
                 "role": "resume",
                 "note": "此处给出当前步骤进入下一步骤或沿栈返回的固定源码依据。",
                 "display": "link",
                 "sourceIndex": 2
+              },
+              {
+                "title": "层分片汇总校验后返回",
+                "role": "resume",
+                "note": "此处给出当前步骤进入下一步骤或沿栈返回的固定源码依据。",
+                "display": "link",
+                "sourceIndex": 3
               }
             ]
           }
         },
         {
-          "from": "n1",
-          "to": "n2",
+          "from": "n2",
+          "to": "n3",
           "label": "返回后台 rebalance 包装",
           "kind": "return",
           "sources": [
@@ -44500,8 +45070,8 @@
           }
         },
         {
-          "from": "n2",
-          "to": "n3",
+          "from": "n3",
+          "to": "n4",
           "label": "后台逐层执行",
           "kind": "return",
           "sources": [
@@ -44532,8 +45102,8 @@
           }
         },
         {
-          "from": "n3",
-          "to": "n4",
+          "from": "n4",
+          "to": "n5",
           "label": "调用",
           "kind": "dispatch",
           "sources": [
@@ -44603,8 +45173,8 @@
           }
         },
         {
-          "from": "n4",
-          "to": "n5",
+          "from": "n5",
+          "to": "n6",
           "label": "调用",
           "kind": "call",
           "sources": [
