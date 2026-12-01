@@ -45,7 +45,7 @@ export const callPath={
   ]},
   {title:'模型构造找到 MoE 层',summary:'initialize_model → 模型 → DecoderLayer → MoE → 工厂',edges:[
    edge(initialize,causal,'model = model_class(vllm_config=vllm_config, prefix=prefix)','按架构选择模型类；注册表把本示例的 DeepseekV2ForCausalLM 指向 deepseek_v2.py 中的同名类，进入现代构造接口。','dispatch',[{repo:'vllm',file:'vllm/model_executor/models/registry.py',symbol:'model architecture mapping',anchor:'"DeepseekV2ForCausalLM": ("deepseek_v2", "DeepseekV2ForCausalLM"),',lines:3}]),
-   edge(causal,backbone,'self.model = self.model_cls(','model_cls=DeepseekV2Model，构造主干。','dispatch',[{repo:'vllm',file:model,symbol:'DeepseekV2ForCausalLM.model_cls',anchor:'model_cls = DeepseekV2Model',within:'DeepseekV2ForCausalLM',lines:2}]),
+   edge(causal,backbone,'self.model = self.model_cls(','model_cls=DeepseekV2Model；Ascend 包装其 __init__ 后委托保存的原始构造，具体桥接见部署调用图。','dispatch',[{repo:'vllm',file:model,symbol:'DeepseekV2ForCausalLM.model_cls',anchor:'model_cls = DeepseekV2Model',within:'DeepseekV2ForCausalLM',lines:2}]),
    edge(backbone,layer,'lambda prefix: DeepseekV2DecoderLayer(','make_layers 按 PP 本地层范围执行这个 lambda；它才调用 DecoderLayer，并非遗漏了一个普通直调。','callback',[{repo:'vllm',file:'vllm/model_executor/models/utils.py',symbol:'make_layers',anchor:'def make_layers(',lines:42}]),
    edge(layer,moeLayer,'self.mlp = DeepseekV2MoE(','仅 is_moe_layer 分支构造 MoE；dense 层走另一支。','conditional'),
    edge(moeLayer,wrapper,'self.experts = FusedMoEFactory(','模型调用名为 FusedMoEFactory 的绑定；Ascend patch 将它替换为 _ascend_FusedMoE。','registration',[{repo:'ascend',file:patch,symbol:'factory binding replacement',anchor:'_fused_moe_layer.FusedMoEFactory = _ascend_FusedMoE',lines:11}]),

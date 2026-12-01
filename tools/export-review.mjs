@@ -15,7 +15,7 @@ export function exportReview(output,{view=null}={}){
  main=main.replace('<span class="badge">MRv2</span>','<span class="badge">MRv2 · 本地审阅</span>');
  const storage='const reviewStorage={getItem(k){try{return localStorage.getItem(k)}catch{return null}},setItem(k,v){try{localStorage.setItem(k,v)}catch{}},removeItem(k){try{localStorage.removeItem(k)}catch{}}};';
  main=main.replace(/\blocalStorage\b/g,'reviewStorage');
- const parts=[storage,`const reviewSources=${json(sources)};`,
+ const parts=[moduleBody('app/graph-routing.js'),storage,`const reviewSources=${json(sources)};`,
   `const {setupInspectorResize}=(()=>{${moduleBody('app/panel-resize.js')}\nreturn {setupInspectorResize};})();`,
   `const {NotesStore}=(()=>{${moduleBody('app/notes-store.js')}\nreturn {NotesStore};})();`,
   `const {createSourceTools}=(()=>{${moduleBody('app/source-reader.js')}\nreturn {createSourceTools};})();`,

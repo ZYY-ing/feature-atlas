@@ -27,7 +27,7 @@ export const lessons={
  prepare:L('Prepare 把输入变成当前后端需要的布局，并保存回程元数据。此源码展示 All2All 实现；前向主图中的同一阶段也可能解析为 AllGather 或 MC2。', ['处理量化/scale 与 padding。','普通路径可能按 TP 拆输入。','SP 已切片时避免再次切片；finalize 必须采用配对恢复。'], 'SP 输入：[ceil(T/P),H]；普通输入形状依布局分支确定', '已有 t0,t1,t2 的本地 SP shard，不应再按 TP=2 切一次，否则会丢掉属于本卡的输入行。', ['看 replace_allreduce / is_sequence_parallel 分支。','连同同类 finalize 一起阅读。']),
  router:L('Router 根据模型规则给每个 Token 选择少数逻辑专家和对应系数。方法内部调用具体 Router；EPLB 映射钩子可在 Router 内返回物理 ID，所以要追踪 ID 的语义。', ['输入 logits（或内部 gate 产生的 logits）。','按模型 Top-K / 分组规则计算 ID 与 α。','EPLB 钩子、特殊 shared 混放等条件路径再适配 ID。'], 'IDs.shape = weights.shape = [T_prepared,k]；yₜ=Σⱼ αₜⱼFₑₜⱼ(xₜ)', 'Token a 选 E1 与 E5。Top-K 只生成选择结果，不会把 a 发到另一张卡；搬运由 dispatcher 完成。', ['进入 self.router._select_experts。','EPLB 继续读 mapping 节点，不把 legacy log2phy 当 MRv2 唯一路由实现。'], 'force/random balance 用于特定测试/profile；改变逻辑选择不能当生产语义等价优化。'),
  mapping:sceneLessons.routing,
- quant:L('量化方法不仅负责“把数字变小”，也提供运行时权重格式、scale 和专家计算接口。这里选未量化 apply 作为可直接核对的调用实例。', ['读取本批 moe_comm_method。','build_fused_experts_input 打包 X、路由、权重与量化信息。','调用策略 fused_experts，后者执行通信与专家计算。'], 'quant_method.apply → MoECommMethod.fused_experts', 'W8A8 与未量化方法最终可以进入相同编排层，但其权重、scale 和 GMM 接口不同。不能把本片段当所有量化类逐行相同实现。', ['源码看 apply 内如何构造输入。','选择其他量化格式时继续追踪该类 apply 与 apply_gmm1/2。']),
+ quant:L('专家层构造时，根据量化配置与平台适配确定 quant_method：未量化使用 AscendUnquantizedFusedMoEMethod，量化层使用匹配其格式的实现。当前展示未量化示例（QuantType.NONE），此 apply 本身不做量化，而是委托通信后端组织专家执行。', ['读取本批 moe_comm_method。','build_fused_experts_input 打包 X、路由、权重与量化信息。','调用策略 fused_experts，后者执行通信与专家计算。'], 'quant_method.apply → MoECommMethod.fused_experts', 'W8A8 与未量化方法最终可以进入相同编排层，但其权重、scale 和 GMM 接口不同。不能把本片段当所有量化类逐行相同实现。', ['源码看 apply 内如何构造输入。','选择其他量化格式时继续追踪该类 apply 与 apply_gmm1/2。']),
  comm:sceneLessons.comm,
  alltoall:L('A2A 将专家任务按目标 rank 组织发送。目的卡接收本地专家需要的输入并重排为分组计算顺序，同时保存逆变换所需信息。', ['将 Top-K 的物理专家映射到目的 rank / 本地专家。','交换发送/接收长度并搬运输入（含必要 scale）。','按本地专家整理任务，生成 group_list 和 combine_metadata。'], 'Qᵣ = ΣₜΣⱼ 1[owner(eₜⱼ)=r]', 'rank 0 的 a 选 E1/E5：E1 在本卡计算，E5 的输入去 rank 1。若所有 Token 都偏爱 rank 1 的专家，Q₁ 就会大于均值。', ['看 token_dispatch 的路由初始化与 all_to_all。','注意 group_list_type，计数与累计边界不是同一种数组。']),
  mlp:L('Grouped MLP 将不同专家的矩阵乘法按组一起提交，避免逐专家 Python 循环启动算子。每个组仍使用自己的权重，并未把多个专家混成一个网络。', ['GMM1 计算 gate / up 两路投影。','按模型激活（如 SwiGLU）做逐元素组合；量化路径还处理 scale。','GMM2 投回 H 维。支持融合激活时跳过独立重复激活。'], 'Fₑ(Xₑ) = [SiLU(XₑW_gate,e) ⊙ (XₑW_up,e)] W_down,e', '专家 E1 收 3 行、E5 收 1 行，group_list 可为计数 [3,1] 或累计边界 [3,4]，必须看 type。上式只示范常见 SwiGLU，其他 activation 按模型。', ['看 supports_fused_activation 条件。','逐个跟 apply_gmm1 → activation 分支 → apply_gmm2。'], 'group_list 的累计边界不能直接当每专家任务数。'),
@@ -74,3 +74,92 @@ lessons.groups.exampleDetails=[
  {type:'paragraph',text:'global rank 4 是这个 EP 组的第 3 个成员，所以它的 EP rank 是 2。它始终是同一张卡 / 同一个进程，只是在全局和组内使用不同编号。这里的 EP rank 2 也不是专家编号 E2。'},
  {type:'paragraph',text:'这些成员列表来自本示例的编号顺序；其他部署应查看实际通信组的 ranks 与 rank_in_group，不能仅凭 global rank 数字猜组内编号。'}
 ];
+
+// Match the startup scene's execution boundaries. The factory's work is expanded
+// through placement/setup; the entry module does not claim it is already done.
+Object.assign(lessons.factory,{
+ tensorDetails:[
+  {type:'table',caption:'三个组件：职责与构造位置（默认 Ascend 路径）',headers:['组件 / 实现','职责','调用链中的位置'],rows:[
+   ['Router：由 create_ascend_fused_moe_router 选择实现','按路由分数选 Top-K 专家，给出专家 ID 与权重。','EP 建组完成 → 进入 MoE 工厂：_ascend_FusedMoE 节点；patch_fused_moe.py:176 创建 Router，:196 传入上游工厂。'],
+   ['RoutedExperts → AscendRoutedExperts','持有本地专家参数，绑定权重加载回调，提供专家执行接口。','专家归属 → 构建 MoE 执行管线：FusedMoEFactory 节点；layer.py:435 实例化，经 OOT 注册表进入 AscendRoutedExperts.__init__。'],
+   ['MoERunner → AscendMoERunner','连接 Router、路由专家与可选共享专家；forward 编排执行并合并输出。','专家归属 → 构建 MoE 执行管线：“工厂继续构造 Runner”节点；layer.py:470 实例化，经 OOT 注册表进入 AscendMoERunner.__init__。']
+  ]},
+  {type:'note',text:'构造顺序：准备 Router → 上游工厂计算专家归属 → 创建 RoutedExperts → 创建 Runner。此处组装组件，尚未对 Token 执行路由或专家计算。'}
+ ],
+ why:'模型的 MoE 层通过 FusedMoEFactory 进入组件构造。Ascend 包装先准备平台 Router，再调用保留的上游工厂。当前模块定位这个入口，后面两个模块继续展开工厂内部的专家映射与 Runner 构造。',
+ steps:['模型当前层调用 FusedMoEFactory 名称绑定。','Ascend 包装准备平台接口，委托原始上游工厂。','在工厂内先确定并行配置与专家归属，再构造参数拥有者和 Runner。'],
+ read:['先定位 def FusedMoEFactory，而不是从 forward 开始。','点击下一个圆点，继续到 make_parallel_config 与 ExpertMapManager。']
+});
+Object.assign(lessons.setup,{
+ why:'专家归属确定后，工厂先创建 RoutedExperts，分配本地参数并绑定 weight_loader；随后创建 AscendMoERunner。Runner 初始化时预建通信实例，供后续 forward 复用。此时 checkpoint 尚未写入参数。',
+ steps:['RoutedExperts 按 local_num_experts 分配参数，绑定逐专家加载回调。','工厂创建 Runner，连接 Router 与 routed_experts。','setup_moe_comm_method 按执行配置预注册通信实例；EP>1 注册四类实现。'],
+ read:['通过前一个圆点看参数拥有者与 Runner 的构造。','当前源码看 setup_moe_comm_method；后一个圆点看构造返回后如何进入 checkpoint 加载。']
+});
+Object.assign(sceneLessons.init,{why:'从 worker 创建开始，先完成 Ascend 接口注册，再初始化设备并建立 EP 通信组。加载模型时，工厂计算专家归属、分配参数并构造 Runner；所有模型构造返回后，loader 才读取 checkpoint 并写入本地专家槽。',steps:['接口注册 → 建立 EP 通信组。','进入 MoE 工厂 → 计算专家归属 → 构建参数与 Runner。','模型构造返回 → checkpoint 加载回调 → 本地参数写入。'],read:['从顶部启动圆点开始，依次读模块与其下的中间圆点。','模块解释职责和输入输出；圆点解释怎样走到下一模块。']});
+
+Object.assign(lessons.registration,{steps:['worker 构造时导入工厂补丁，将工厂名称绑定到 Ascend 包装。','register_ascend_customop 注册 MoERunner / RoutedExperts 的 OOT 实现。','后续实例化再查询注册表；本步骤不分配专家参数。']});
+
+// Context preparation and activation are separate source boundaries.
+lessons.context={...lessons.context,
+ why:'部署加载结束后，worker 收到本批 execute_model 指令，MRv2 runner 同步 DP 尺寸并调用上游 set_forward_context。它把 DPMetadata 交给 Ascend 平台钩子，后者准备通信类型等额外字段；选择返回后，上游才创建并启用完整 ForwardContext。',
+ steps:['读取上游已包装的 DPMetadata 与本批 Token 数。','平台钩子计算 max_tokens_across_dp，用共同值选择通信类型。','返回额外字段，由 vLLM 的 Context 保存；每层执行时带自己的 moe_config 再取通信实例。'],
+ read:['第一个圆点：从加载返回、RPC 接收一路读到平台钩子入口。','下一个圆点：读取 DP 最大尺寸，调用 select_moe_comm_method。','最后一个圆点：选择返回、Context 生效、模型前向与本层通信实例查询。'],
+ trap:'平台钩子中的无 moe_config 查询可以为 None；不能把它当成所有层最终使用的实例。DP 尺寸可含执行 padding，SP 后的本地行数也不是选择参数。'
+};
+lessons['route-target']=L('Router 已完成选择与副本映射。结果沿原调用栈返回 RoutedExperts，再交给执行方法；这里不重复展开通信和专家计算。',['BaseRouter 返回本次 IDs / weights。','AscendRoutedExperts._select_experts 返回到 forward_impl。','forward_impl 在 routed_experts.py:640 调用 quant_method.apply。'],'IDs / weights: [T,K] → quant_method.apply 的同名入参','a 的 IDs=[1,5]、weights=[0.7,0.3] 随 X 一起交给执行方法，不重新计算 Top-K。',['本段圆点沿返回栈读到 :640 的调用点。','接续路由主线“执行方法 → 通信与专家执行”：未量化示例 apply 在同文件 :164 调用 fused_experts。'],'这是同一次前向的子图边界；Dispatcher 的内部过程在专家通信中展开。');
+lessons.transform={...lessons.transform,why:'调用先进入 AscendMoERunner.apply_routed_input_transform。平台包装准备可选 SP 共享输入，再调用上游 super 方法完成 routed_input_transform；因此不能把它只画成直接调用上游函数。',steps:['进入 Ascend 输入包装。','调用上游变换并保留共享输入。','需要时等待共享输入事件，返回两路输入。'],read:['圆点先定位 Ascend 包装中的 super 调用。','再进入上游 apply_routed_input_transform。']};
+sceneLessons.overview.relatedFeatures=[{type:'table',caption:'三个选项怎样接入 MoE 前向',headers:['选项','前向中的接入位置','与 EP 的关系'],rows:[['SP','模型侧 Token 分片 → Prepare/Finalize；也影响最终归约','改变布局，可与 EP 配合；不是新通信后端'],['EPLB','Router 读当前副本表；执行后 record_load；后续批次使用新表','EP 负载反馈：统计 → 规划/迁移 → 安全提交 → 路由'],['专家 Offload','Top-K 专家集合 → 驻留权重/槽位 → 原量化专家计算','本快照单 worker / EP1；与 EP/EPLB 互斥，是替代路径']]}];
+
+sceneLessons.overview.why='先把专家部署到各进程，再执行请求批次。一次批次先建立 Context，随后执行当前 PP stage 的模型层；单层 MoE 是其中的子流程。SP、EPLB 与 Offload 按各自接入点理解，不能当成顺序追加的三次前向。';
+sceneLessons.batch=L('本批执行有一个连续范围：建立元数据、统一通信类型、启用 Context、执行模型、退出并恢复旧 Context。MoE 在模型层循环里读取这份 Context；上下文准备本身不执行专家计算。',['接收 execute_model 请求，协调 DP 尺寸；可选 EPLB 钩子准备采样资格。','NPU 平台选择通信类型，上游创建并启用 Context。','with 体调用模型；展开蓝色入口，沿 Decoder → MoE → Ascend Runner 继续读。','模型整体返回后退出 Context，继续 runner 后处理。'],'部署：创建实例 → 每批：选择类型 → 每层：按 moe_config 绑定实例','DP0=[a,b]，DP1=[c,d]，选择依据为2。Context 生效期间，模型可执行多个 MoE 层。',['从顶部圆点接续部署就绪与 RPC；加载函数不会直接调用模型前向。','选类型后的圆点追到 Context 生效；下一个圆点接到模型调用。','模型模块展开后看各层 MoE；单层返回后继续模型，模型整体返回才恢复 Context。'],'本图是固定快照的普通 eager 关键路径，省略 Attention、KV 与调度内部细节；这些省略不表示 MoE 层相互直接调用。');
+lessons.context=L('执行模型前，需要让通信参与者使用共同的批次尺寸，并把平台扩展字段放进上游 Context。当前模块定位 DP 元数据与 NPU 平台钩子的交界。',['GPUModelRunner 先协调 DP 尺寸。','set_forward_context 用 DPMetadata.make 包装元数据。','调用 NPUPlatform.set_additional_forward_context，下一段选择本批通信类型。'],'T_select = max_d(T_d)','DP 有效 Token 数=[2,2]；SP 后每卡各1行，不能用局部1行代替DP选择依据。',['入口圆点读 RPC → NPU/GPU Runner → DP 协调 → 平台钩子。','下一个圆点读平台钩子 → select_moe_comm_method。'],'此处尚未安装当前 Context；安装与模型执行紧接后续模块。');
+lessons['context-active']=L('Context 是本次模型调用共享的元数据容器。安装它之后，层内代码才能通过 get_forward_context / _EXTRA_CTX 读到本批通信类型与来源尺寸。',['保存 prev_context。','设置当前 Context，yield 进入调用者的 with 体。','模型调用结束后，由 finally 恢复 prev_context。'],'prev → current=batch Context → yield(model) → restore(prev)','两个 DP 都使用共同依据2选出的类型；多个 MoE 层读取同一个本批 Context，每层再匹配自己的实例。',['源码看 override_forward_context。','后面的圆点直接接到 GPUModelRunner 的模型调用。'],'yield 是交还 with 体控制，不是调用某个 MoE 函数；圆点会补上实际模型链路。');
+lessons['batch-model']=L('模型调用发生在 Context 生效范围内。当前 PP stage 循环自己的 Decoder 层；遇到 MoE 层时，经模型包装进入工厂返回的 AscendMoERunner。',['eager 分支调用 self.model(**model_inputs)。','当前 PP stage 的 Decoder 调用 self.mlp；本例该层是 MoE。','模型侧完成必要 SP 分片，调用 self.experts 即 Ascend Runner。','每层返回后继续模型；展开子流程看这一层内部。'],'Context → model → stage layers → MoE → AscendMoERunner → RoutedExperts','沿用 a～d；在某层 SP 后 global0 持有a，Top2仍为E1/E5。模型层输入会逐层变化，不把不同层特征视为相同数值。',['蓝色入口的顶部圆点给出模型 → Decoder → MoE → Runner。','单层中的 routed 入口才绑定通信实例，并执行 Prepare → Router → 专家计算 → Finalize。'],'这里折叠的是模型内部执行，不是在批次上下文结束后再独立运行一次。');
+lessons['batch-return']=L('层内返回与模型整体返回是两个边界。单层 MoE 返回后模型继续执行剩余层；整个 self.model 调用返回，才离开外层 with 并恢复旧 Context。',['取得当前 PP stage 的 model_output。','离开 set_forward_context / override_forward_context 的 with 范围。','finally 恢复旧 Context；正常返回继续 KV connector 与 PP / 输出处理。'],'MoE layer return ≠ model return；with exit → Context=prev','a 在某层的 yₐ先返回模型；剩余层执行完才得到当前 stage 输出并恢复旧 Context。',['源码看 override_forward_context 的 finally。','调用链末尾看 GPUModelRunner 在 with 外继续 finish_forward。'],'该节点不代表采样、后续 EPLB step 或整条请求均已完成；本图只闭合模型前向的 Context 范围。');
+const relationTable=(caption,headers,rows)=>({type:'table',caption,headers,rows});
+sceneLessons.batch.relatedFeatures=[relationTable('一份 Context 如何进入 MoE',['位置','发生什么'],[['模型前','DP 元数据 → 平台选类型 → 安装 Context'],['with 内','模型 → 当前 stage 的层 → MoE Runner'],['每层入口','RoutedExperts 按类型 + moe_config 绑定已注册实例'],['模型整体返回','退出 with，恢复先前 Context']]),relationTable('交叉特性的接入位置',['特性','批次 / 模型层中的位置'],[['SP','模型侧分片；Runner 维护尺寸；Prepare / Finalize 处理布局'],['MRv2 EPLB','模型前设采样资格；Router 读已提交表；专家后记录；窗口推进服务后续批次'],['Offload','另一个受限 EP1 配置：Top-K 后准备驻留权重，再调用原量化执行']])];
+sceneLessons.sp.relatedFeatures=[relationTable('与主线对照',['主线位置','SP 的作用'],[['模型 → MoE Runner 前','模型包装层切 Token 行，H 不切'],['Runner._forward_impl','只维护 local_sizes 元数据'],['Prepare → 专家执行 → Finalize','AG 聚合并再分片；A2A/MC2 路由局部行并恢复来源']])];
+sceneLessons.eplb.relatedFeatures=[relationTable('不属于同一次串行调用的四个接入点',['主线位置','职责'],[['模型执行前','AscendEPLBController.prepare_forward 设置本步采样资格'],['Router','按当前已提交表选择同一逻辑专家的物理副本'],['专家执行后、Finalize 前','record_load 记录有效任务'],['后续采样 / 窗口与异步状态推进','满足条件才规划、搬权重、安全提交，供后续前向使用']])];
+sceneLessons.offload.relatedFeatures=[relationTable('替代配置中的调用关系',['节点','职责'],[['Top-K','仍选择逻辑专家'],['ExpertOffloadMoEMethod.apply','包装原量化 apply'],['LayerOffloadBinding.prepare','保证本批专家权重已在设备上并生成槽位视图'],['原量化 apply','复用原计算；finally 恢复临时视图 / 上下文']])];
+lessons.routed.relatedFeatures=[relationTable('同一层的职责边界',['位置','职责'],[['forward_impl 入口','按本批类型 + 本层配置绑定通信实例'],['Prepare','准备输入；AllGather 在 Router 前聚合'],['Router / apply','Top-K，可选 EPLB 映射；执行专家通信与计算'],['专家结果返回后','有 MRv2 state 时记录负载，再 Finalize'],['返回 Runner','输出变换、可选共享合并、必要归约']])];
+
+lessons['model-resume']=L('当前 MoE 层完成并不代表本批模型调用结束。模型包装返回 Decoder，Decoder 返回主干层循环；只有整个模型调用返回时才退出外层 Context。',['从 Runner 接回本层输出。','仅在 MoE 包装自己分片时配对恢复；already_sequence_parallel=True 时不重复处理。','Decoder 返回 hidden_states/residual，主干继续剩余层。'],'layer output → Decoder → stage layer loop；Context仍生效','a 的本层yₐ返回模型；下一层接收经过当前层处理的特征，本批通信类型仍可由Context读取。',['圆点依次定位 Runner return、MoE 包装 return、Decoder return 和主干循环。','回到一次批次执行总图，模型整体返回才进入恢复旧Context。'],'这里的返回不能连到批次结束；各层MoE会按模型结构逐层执行。');
+
+lessons['forward-entry']=L('路由与共享由同一个 AscendMoERunner._forward_impl 编排。路由分支始终存在；共享分支取决于模型配置，它是额外的共享 MLP，不属于 Top-K 选中的路由专家集合。',['无共享：直接调用 routed_experts.forward_impl。','有共享：准备共享输入和事件，再执行同一个 routed 入口；共享 Gate-Up 可提前提交并重叠。','独立 shared.forward 使用路由里程碑；MegaMoE 已融合共享时跳过独立计算。','两路返回 Runner 后按输出契约变换、归约与合并。'],'y(a) = 0.7 F₁(a) + 0.3 F₅(a) [+ S(a)]','同一个 a 送到 E1/E5；若模型配置 S，a 也经过 S。没有把 a 或 E1/E5 分成两个互斥分组。',['前一个圆点看 _forward_entry 经上游算子进入本实现。','两个分支圆点分别看 routed 入口和可选 shared 执行。'],'图表示职责与数据依赖；事件控制实际重叠，不能按分支左右位置推断 kernel 执行先后。');
+lessons.shared.why='共享专家分支在 AscendMoERunner._forward_impl 中由模型的共享组件配置启用。它对自己的整份有效输入计算共享 MLP，不参加 routed Top-K，也不是从 E0～E7 中划出某些专家。';
+lessons.shared.steps=['同一个 _forward_impl 准备共享输入与里程碑；Gate-Up 可提前提交。','路由专家返回 routed_out 与 milestones，独立共享执行使用这些事件协调。','若 MegaMoE 已含共享贡献，shared_out=None，跳过独立 forward。','回到 Runner 按输出契约合并。'];
+lessons.shared.relatedFeatures=[{type:'table',caption:'共享分支从哪里来',headers:['问题','源码中的答案'],rows:[['谁启用','模型配置共享组件；self.ascend_shared_experts 非 None'],['从哪分支','AscendMoERunner._forward_impl：准备共享输入 / 事件'],['同一 a 怎样计算','路由：E1/E5 加权；可选共享：S(a)'],['在哪里汇合','Runner.forward 的 shared_output / fused_output 合并'],['融合时','MegaMoE 已包含 S(a)，不再独立算一遍']]}];
+
+lessons['forward-entry'].steps[0]='在同一个 _forward_impl 中检查共享配置；无共享时直接执行路由专家。';
+
+lessons['sp-shard'].why='当前固定 DeepSeek 示例的 MoE-SP 主输入不是直接 chunk：Attention 产生各 TP 部分贡献，Decoder 先 pad，再 TP ReduceScatter，得到每卡完整 H 维的部分 Token 行。residual 本身不需要求和，需要时直接 chunk。';
+lessons['sp-shard'].steps=['Attention 的 reduce_results 被关闭，由 Decoder 汇总部分贡献。','主输入 pad 后 TP ReduceScatter；residual 仅未分片时 chunk。','归一化后传 already_sequence_parallel=True 进入 MoE，避免重复分片。'];
+lessons['sp-shard'].read=['顶部圆点给出 Decoder 中的 RS 与 residual chunk。','通用 Ascend sp_shard 作为辅助实现对照，不虚接到该层主路径。'];
+sceneLessons.sp.why='SP 在模型到 MoE 的边界改变 Token 所有权；同一层 Runner 管尺寸、各通信后端管聚合 / 恢复。当前 DeepSeek 路径用主输入 RS 与 residual chunk，之后 MoE 不再次切分。';
+lessons.control.why='模型调用前，Ascend 控制器根据阶段和时间窗设置本步采样资格；所有 MoE 层复用本批来源信息。记录发生在各层专家执行后，规划和提交属于后续阶段。';
+lessons.control.steps=['读取已初始化 state 与本批阶段。','准备需要的来源有效信息和 should_record。','返回模型前准备，层内 Router 使用当前已提交表。'];
+lessons.control.read=['入口圆点从 GPUModelRunner.execute_model 中的 self.eplb.prepare_forward 调到 Ascend 控制器。','构造 state 的 prepare_load 放在模块补充源码；下一圆点继续到层内 Router。'];
+lessons.commit.why='这里核对前台提交的真实挂点。本站上游是 EplbModelState._move_to_workspace 方法；Ascend patch 试图包装模块级 _eplb_state._move_to_workspace。这对固定 SHA 的入口不匹配，不能声称插件刷新包装已被挂接。插件内部的预期次序仍应是权重 / 映射安装、刷新当前表、最后确认消费。';
+lessons.commit.trap='橙虚线只对照接口。保持原快照、不修改框架实现；不能用这一设计顺序冒充该组合已经可运行。';
+sceneLessons.eplb.trap=lessons.commit.trap;
+lessons['offload-attach']=L('Offload 在专家对象构造时挂载执行包装，加载完成后再关联管理器。这样前向的 quant_method.apply 才能进入 Offload，而不是每次临时重新构造整层。',['上下文使原生参数在主机上创建。','离开构造上下文后挂载 ExpertOffloadMoEMethod 与 LayerOffloadBinding。','加载后完成驻留存储初始化，再给各层接上统一管理器和全层池。'],'原 quant_method → Offload wrapper(native scheme) + LayerOffloadBinding','单 worker 仍有E0～E7；仅设备驻留工作集受容量约束。',['当前源码看 expert_offload_weights。','下一个圆点区分部署加载与各批次阶段标记。'],'配置检查不是每层都调用；图中的生命周期边不冒充函数直调。');
+lessons['offload-restore']=L('Offload 只在原量化执行期间临时替换通信实例。finally 恢复后，正常路径回到原 routed forward 的 Finalize，避免下一层误用本次执行视图。',['原 scheme 结束返回 Offload 包装。','finally 恢复 original_comm，异常离开也会执行。','正常返回继续 RoutedExperts Finalize 和 Runner 输出处理。'],'save(comm) → prepare / native apply → finally restore(comm) → Finalize','a 的贡献仍是0.7F₁(a)+0.3F₅(a)；槽位选择不改变逻辑专家身份。',['圆点看 super.apply、finally 和 routed Finalize。'],'这里不调用 EPLB step；Offload 对照配置没有 EP/EPLB/SP。');
+
+lessons['sp-meta'].formula='local_sizes = ceil(T_across_dp / P).repeat_interleave(P)（PCP=1）';lessons['sp-meta'].steps=['先按各 DP 的 Token 数计算 ceil(T_d/P)。','重复 P 次展开到组内每个物理 TP 来源，供可变长通信定位边界。','退出该元数据上下文后清空 local_sizes，不再切 hidden_states。'];
+
+sceneLessons.sp.relatedFeatures[0].rows[0][1]='Decoder：主输入 TP ReduceScatter；residual 必要时 chunk，H 不切';
+
+Object.assign(sceneLessons.comm,{why:'本子图展开父图已经到达的 fused_experts：分发任务、计算本地专家、回传合并并返回执行结果。Prepare 与 Router 已完成；Finalize 在返回父图后执行。',steps:['从同一次 fused_experts 进入所选后端的 Dispatcher。','分阶段后端按专家分组执行 MLP，再 Combine；融合后端走覆盖实现。','返回 FusedExpertsResult；父图继续可选负载记录与 Finalize。'],formula:'fused_experts(input) → Dispatch → MLP → Combine → FusedExpertsResult',read:['入口圆点接续父图的 fused_experts，不重放 Prepare / Router。','中间圆点给出所选后端的实际调用与返回。','底部结果返回父图；Prepare / Finalize 的后端细节在主干圆点展开。'],trap:'AllGather 的跨卡输入聚合在 Prepare，跨卡归约在 Finalize；本子图的本地重排和还原不代表再次聚合。'});
+lessons.prepare=L('Prepare 是父图在选专家之前调用的输入准备接口。通信对象把调用交给自己保存的 Prepare/Finalize 实例；不同后端的具体代码直接在主干首圆点展开。',['父图调用 moe_comm_method.prepare。','按当前后端准备输入、scale、padding 和恢复元数据。','返回 MoEPrepareOutput，父图继续 Router / Top-K。'],'RoutedExperts.prepare → 后端 Prepare → 返回 → Router','同一批 a～d：A2A/MC2 保持局部行；AG 在 Router 前聚合。',['入口圆点从 RoutedExperts 的 Prepare 调用点进入。','准备返回后回到路由主线；不要进入 fused_experts 再执行 Prepare。']);
+lessons.finalize=L('Finalize 是父图在专家执行返回后调用的恢复接口，与此前的 Prepare 配对。后端根据保存的尺寸和 SP 状态恢复来源布局，所需归约也在对应路径完成。',['fused_experts 经 apply 返回父图。','可选负载记录后调用同一通信实例的 finalize。','按后端恢复 / 归约，返回 routed_out。'],'专家执行返回 → 可选 record_load → 后端 Finalize','a 的专家贡献恢复为属于 global0 的输出；AG 在此合并各卡贡献并恢复分片。',['Finalize 前的圆点展开所选后端的调用与恢复。','核对与 Prepare 相同的后端对象及尺寸元数据。']);
+lessons['comm-result']=L('这是专家执行子图的返回边界。FusedExpertsResult 包含特征和执行元数据，不只是一个 Tensor；它沿 apply 返回 RoutedExperts，父图继续读取计数并恢复布局。',['Combine 或融合算子返回专家输出。','fused_experts 打包 routed_out、任务计数及事件。','沿 apply 返回父图，不在本子图重复 Finalize。'],'fused_experts → FusedExpertsResult → apply 返回 → RoutedExperts','a 的路由贡献已计算；AllGather 此时仍可能只是本卡贡献，需父图 Finalize 再跨卡归约。',['底部圆点查看本后端真实 return FusedExpertsResult 的位置。','返回路由主线，按启用条件经过负载记录，再到 Finalize。']);
+
+
+lessons['batch-model'].why+=' SP 在模型层内按配置生效：当前 DeepSeek 路径在 MoE 前做 RS / residual chunk，随后仍进入同一个 Runner。';
+lessons['forward-entry'].why='同一 _forward_impl 先进入来源尺寸上下文，再协调 routed 与可选 shared。存在 DPMetadata 时按 sp_size 维护 local_sizes；无 DPMetadata 时为空上下文。这里不再切张量。';
+lessons['forward-entry'].tensorDetails=[relationTable('SP 尺寸示例',['输入','本层临时尺寸'],[['DP=[2,2]，SP size=2，EP4','local_sizes=[1,1,1,1]'],['无 DPMetadata','空上下文']])];
+lessons.prepare.why='先按当前后端准备输入，再做 Router / Top-K。SP 标志来自本层 is_sequence_parallel：AG 走 EP 聚合；A2A / MC2 消费模型已分片的局部行，避免再切一次。';
+lessons.prepare.steps=['读取本层 SP 标志并进入对应后端。','AG 聚合；A2A 跳过重复切分；MC2 只补局部行和 mask。','返回准备结果，沿主干继续 Router。'];
+lessons.finalize.why='用与 Prepare 配对的 SP 状态恢复输出。AG 对同一 Token 的各卡贡献归约再分片；A2A 跳过重复 TP gather；MC2 截取本地有效行。';
+lessons.finalize.steps=['专家结果返回，并按条件记录负载。','按所选后端的 SP / 非 SP 分支恢复。','返回 routed_out，继续 Runner 合并。'];
+lessons['forward-entry'].read=['前一圆点进入 _forward_impl；下一圆点先展开 DPMetadata 条件，再进入专家分支。','SP 行数由模型侧决定，本处只跟踪来源尺寸。'];

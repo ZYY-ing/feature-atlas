@@ -3,7 +3,7 @@ const a='vllm_ascend/ops/fused_moe/',v='vllm/model_executor/layers/fused_moe/';
 // Each anchor must exist in the pinned source. It selects original lines, never synthesized code.
 const n=(id,title,repo,file,anchor,symbol,summary,input,output,note='')=>({id,title,repo,file,anchor,symbol,summary,input,output,note});
 export const nodes=[
-n('factory','构建 MoE 执行管线','vllm',v+'layer.py','runner = runner_cls(', 'FusedMoEFactory','上游工厂组织 Router、RoutedExperts 和 MoERunner；Ascend 包装可先准备 Router 再传入。OOT 可插拔分发让 NPU 接口落到 Ascend 实现。','模型与并行配置','MoERunner 实例','对象构造之后才由 loader 继续加载 checkpoint。'),
+n('factory','进入 MoE 工厂','vllm',v+'layer.py','def FusedMoEFactory(', 'FusedMoEFactory','上游工厂组织 Router、RoutedExperts 和 MoERunner；Ascend 包装可先准备 Router 再传入。OOT 可插拔分发让 NPU 接口落到 Ascend 实现。','本层模型与并行配置','交给后续映射与对象构造的工厂入参','当前框定位工厂入口；接着沿图阅读归属、Runner 构造与权重加载。'),
 n('runner','Ascend MoE Runner','ascend',a+'fused_moe.py','result = self._forward_entry(', 'AscendMoERunner.forward','组织输入变换、执行入口、共享与路由结果合并。该快照覆盖了上游 forward，而不是简单调用 super().forward。','hidden_states、router_logits','该层 MoE 输出'),
 n('transform','继承上游输入变换','vllm',v+'runner/moe_runner.py','def apply_routed_input_transform(', 'MoERunner.apply_routed_input_transform','Ascend Runner 使用继承的方法准备 routed/shared 输入，表明跨仓库关系不只是单向调用。','原始 hidden_states','routed 与 shared 输入','这是继承方法调用；并非先执行一遍完整的上游 MoE。'),
 n('routed','路由专家执行入口','ascend',a+'routed_experts.py','prepare_output = moe_comm_method.prepare(', 'AscendRoutedExperts.forward_impl','取得本层通信实例，prepare 输入，选专家后调用量化实现，并在结束时记录负载与恢复布局。','本地 Token 特征、logits','routed_out 与执行事件'),
@@ -13,9 +13,9 @@ n('mlp','Grouped MLP','ascend',a+'moe_mlp.py','if quant_method.supports_fused_ac
 n('finalize','恢复 Token 布局','ascend',a+'routed_experts.py','routed_out = _EXTRA_CTX.moe_comm_method.finalize(', 'AscendRoutedExperts.forward_impl','通信策略根据元数据恢复输出，是否归约依后端决定。','专家返回结果与 padding 信息','按原布局组织的 routed_out'),
 n('shared','共享专家分支','ascend',a+'fused_moe.py','if self._megamoe_shared_expert_fused:', 'AscendMoERunner._forward_impl','共享分支可按事件与路由分支重叠。MegaMoE 若已融合共享计算，跳过独立分支。','shared_experts_input','shared_out 或已融合结果','这是并行/条件分支，不表示所有后端都有单独的共享 kernel。'),
 n('return','上游输出补充钩子','vllm',v+'runner/moe_runner.py','def _maybe_add_zero_expert_output(', 'MoERunner._maybe_add_zero_expert_output','Ascend forward 结束时调用继承的上游钩子；仅 ZeroExpertRouter 等适用路径增加对应贡献。','合并并归约后的结果','返回模型的输出','一般模型可能为无操作。上游方法的模块归属不代表执行发生在另一个进程。'),
-n('setup','注册通信实例','ascend',a+'moe_comm_method.py','def setup_moe_comm_method(', 'setup_moe_comm_method','初始化时按 MoE 执行配置注册不同通信实现。EP=1 时仅注册 AllGather 路径。','FusedMoEConfig','可复用的后端实例'),
+n('setup','构建 Runner 与通信实例','ascend',a+'moe_comm_method.py','def setup_moe_comm_method(', 'setup_moe_comm_method','初始化时按 MoE 执行配置注册不同通信实现。EP=1 时仅注册 AllGather 路径。','FusedMoEConfig 与已有专家映射','Runner 与可复用的后端实例'),
 n('select','选择本批通信类型','ascend','vllm_ascend/ascend_forward_context.py','def select_moe_comm_method(', 'select_moe_comm_method','结合硬件策略、EP、Token 数及 LoRA 等约束选枚举，函数不创建实现对象。','批次 Token 数、配置','MoECommType','页面中的后端选择是阅读过滤器，不是一次真实 NPU 策略执行。'),
-n('context','建立 Forward Context','ascend','vllm_ascend/platform.py','moe_comm_method = get_moe_comm_method(moe_comm_type)', 'NPUPlatform','上下文建立时取得类型对应对象，路由专家执行时再按本层 moe_config 取得匹配实例。','本批次元信息','forward context'),
+n('context','建立 Forward Context','ascend','vllm_ascend/platform.py','max_tokens_across_dp = dp_metadata.num_tokens_across_dp_cpu.max().item()', 'NPUPlatform.set_additional_forward_context','平台钩子读取 DP 元数据并选择本批通信类型，返回额外字段；vLLM 随后保存并启用 ForwardContext。每层再按 moe_config 取实例。','本批次元信息','forward context'),
 n('prepare','准备通信输入','ascend',a+'prepare_finalize.py','class PrepareAndFinalizeWithAll2All(', 'PrepareAndFinalizeWithAll2All','处理输入量化、padding、Token 分片与回程恢复；SP 场景避免重复拆分。','本地 hidden_states','通信需要的输入与恢复元数据'),
 n('alltoall','All-to-All Dispatch','ascend',a+'token_dispatcher.py','class TokenDispatcherWithAll2AllV(', 'TokenDispatcherWithAll2AllV','按目的 rank 分发 Token，保留恢复顺序所需元数据，目的卡仅接收其专家所需任务。','本地 Top-K 任务','接收的专家输入','同一 Token 的多专家任务数不一定等于网络传输行数；实现可能合并或重排。'),
 n('combine','All-to-All Combine','ascend',a+'token_dispatcher.py','    def token_combine(self, hidden_states, combine_metadata, bias=None):', 'TokenDispatcherWithAll2AllV.token_combine','专家输出根据 Dispatch 元数据送回来源卡并还原。此处是通信回程，不是训练反向传播。','专家输出、combine_metadata','来源卡的路由输出'),
@@ -39,7 +39,7 @@ n('groups','建立 EP 通信组','vllm','vllm/distributed/parallel_state.py','  
 n('registration','Ascend 接入上游接口','ascend','vllm_ascend/utils.py','        "MoERunner": AscendMoERunner,','register_ascend_customop','OOT 注册将上游 MoERunner / RoutedExperts 接口解析为 Ascend 类；工厂 patch 适配 Router 与 EPLB。','上游可插拔接口','Ascend 实现类'),
 n('placement','计算专家归属与 expert_map','vllm',v+'expert_map_manager.py','def determine_expert_map(','determine_expert_map','将物理专家 ID 映射为本地槽位；非本地专家标为 -1。线性部署可按连续范围理解。','EP rank / size、物理专家数','local_num_experts、expert_map'),
 n('weights','将 checkpoint 写入本地专家','vllm',v+'routed_experts.py','expert_id = self._map_global_expert_id_to_local_expert_id(global_expert_id)','RoutedExperts.weight_loader','把全局物理专家 ID 转成本地索引，跳过非本地权重，再按 w1/w2/w3、量化格式与分片规则写入。','checkpoint 权重、专家与 shard ID','本地参数存储'),
-n('quant','量化方法委派执行','ascend',a+'routed_experts.py','        moe_comm_method = _EXTRA_CTX.moe_comm_method','AscendUnquantizedFusedMoEMethod.apply','以未量化实现为示例：把权重与量化契约交给本批 MoECommMethod.fused_experts。其他量化类需沿各自 apply 阅读。','X、Top-K、权重','FusedExpertsResult'),
+n('quant','专家计算方法：未量化 / 量化','ascend',a+'routed_experts.py','        moe_comm_method = _EXTRA_CTX.moe_comm_method','AscendUnquantizedFusedMoEMethod.apply','量化配置与平台适配决定具体专家计算方法。当前展示未量化示例（QuantType.NONE），由 apply 委托通信后端组织专家执行。','X、Top-K、权重','FusedExpertsResult'),
 n('output','合并共享贡献与必要归约','ascend',a+'fused_moe.py','        # Apply output transform (e.g. latent -> full dim)','AscendMoERunner.forward','完成输出变换、shared+routed 合并和最终条件归约；已经归约的输出不能重复求和。','shared_output、fused_output、归约标志','该 MoE 层输出'),
 n('mapping','EPLB：选择同一专家的物理副本','ascend','vllm_ascend/patch/platform/patch_fused_moe.py','def _ascend_apply_eplb_mapping(','_ascend_apply_eplb_mapping','Router 映射钩子读取当前副本表；已返回物理 ID 的 Top-K 路径跳过重复映射。','逻辑 Top-K ID、当前副本表','物理 Top-K ID'),
 n('ag-dispatch','按本卡专家重排输入','ascend',a+'token_dispatcher.py','    def token_dispatch(','TokenDispatcherWithAllGather.token_dispatch','从聚合后的输入中组织本卡专家任务，并生成分组计数和恢复元数据。','聚合 Token 与路由','本地专家分组输入'),
@@ -62,7 +62,7 @@ get('mc2-dispatch').within='TokenDispatcherWithMC2';get('mc2-combine').within='T
 get('combine').within='TokenDispatcherWithAll2AllV';
 get('alltoall').anchor='    def token_dispatch(';get('alltoall').within='TokenDispatcherWithAll2AllV';
 get('shared').occurrence='last';
-get('registration').additional=[{file:'vllm_ascend/patch/platform/patch_fused_moe.py',anchor:'def _ascend_FusedMoE(',symbol:'_ascend_FusedMoE'}];
+get('registration').additional=[{file:'vllm_ascend/patch/platform/patch_fused_moe.py',anchor:'_fused_moe_layer.FusedMoEFactory = _ascend_FusedMoE',symbol:'Ascend 工厂绑定',lines:11}];
 get('rebalance').additional=[{repo:'ascend',file:'vllm_ascend/distributed/eplb/eplb_state.py',anchor:'    def rearrange(',symbol:'AscendEplbState.rearrange',lines:36}];
 get('policy').additional=[{file:'vllm_ascend/distributed/eplb/policy/stair.py',anchor:'    def expert_risk(',symbol:'StairEplbPolicy.expert_risk'}];
 get('mapping').additional=[{file:a+'eplb.py',anchor:'def map_to_physical(',symbol:'map_to_physical',lines:50}];
@@ -92,3 +92,50 @@ manifest.audit={
  report:'https://github.com/ZYY-ing/feature-atlas/blob/main/docs/mrv2-audit.md',
  reference:'https://eplb-mrv2-course-6d92.sharpcairn1.chatgpt.site/topics'
 };
+
+get('groups').additional=[{repo:'ascend',file:'vllm_ascend/distributed/parallel_state.py',symbol:'init_ascend_model_parallel',scope:'init_ascend_model_parallel',anchor:'# EP like group ranks',lines:15}];
+get('setup').additional=[{repo:'ascend',file:a+'fused_moe.py',symbol:'AscendMoERunner.__init__',within:'AscendMoERunner',anchor:'setup_moe_comm_method(self.moe_config)',lines:4}];
+Object.assign(get('transform'),{title:'输入变换与共享输入准备',repo:'ascend',file:a+'fused_moe.py',symbol:'AscendMoERunner.apply_routed_input_transform',anchor:'    def apply_routed_input_transform(',within:'AscendMoERunner',summary:'Ascend 包装先准备适用的共享输入，再经 super 委托上游变换；覆盖与继承同时存在。'});
+nodes.push(n('route-target','返回专家执行入口','ascend',a+'routed_experts.py','fused_experts_results: FusedExpertsResult = self.quant_method.apply(','AscendRoutedExperts.forward_impl','Router 结果沿调用栈返回，RoutedExperts 将同一批 Top-K IDs / weights 交给 quant_method.apply。内部执行在路由主线继续展开。','物理 Top-K IDs、weights 与准备后的 X','执行方法 apply 的入参'));
+Object.assign(get('route-target'),{within:'AscendRoutedExperts',scope:'AscendRoutedExperts.forward_impl',lines:8});
+get('mapping').additional=[
+ {file:a+'eplb.py',anchor:'def map_to_physical_for_ascend(',symbol:'map_to_physical_for_ascend',lines:12},
+ {file:a+'eplb.py',anchor:'op_func=map_to_physical_for_ascend,',symbol:'Ascend mapping operator registration',lines:4}
+];
+
+// Batch lifetime nodes reuse existing pinned files and note anchors.
+nodes.push(
+ n('context-active','Context 生效','vllm','vllm/forward_context.py','def override_forward_context(','override_forward_context','保存先前 Context，将本批 Context 设为当前值；yield 进入调用者 with 体，离开时恢复旧值。','本批 ForwardContext、先前 Context','模型与 MoE 可读取本批元数据'),
+ n('batch-model','执行模型 · 展开单层 MoE','vllm','vllm/v1/worker/gpu/model_runner.py','model_output = self.model(**model_inputs)','GPUModelRunner.execute_model','在 Context 生效的 with 范围内执行当前 PP stage 的模型；逐层调用，其中 MoE 层进入 Ascend Runner。','model_inputs 与当前 Context','当前 PP stage 的 model_output'),
+ n('batch-return','模型返回 · 恢复旧 Context','vllm','vllm/forward_context.py','_forward_context = prev_context','override_forward_context','整个模型调用结束后退出 with，finally 恢复先前 Context；正常返回继续 runner 后处理。单层 MoE 返回不会提前退出本批 Context。','模型调用返回、保存的先前 Context','旧 Context 已恢复，继续后处理')
+);
+Object.assign(get('context'),{title:'准备本批上下文',summary:'复用已同步的 DP 尺寸建立元数据，进入 NPU 平台钩子；后续选通信枚举，再由上游创建并启用 Context。',input:'DP 同步尺寸、Token 数、硬件与功能约束',output:'DPMetadata 与平台选择参数'});
+Object.assign(get('context-active'),{scope:'override_forward_context',lines:14,before:0});
+Object.assign(get('batch-model'),{scope:'GPUModelRunner.execute_model',within:'GPUModelRunner',lines:1,before:1});
+Object.assign(get('batch-return'),{scope:'override_forward_context',lines:1,before:1,additional:[{repo:'vllm',file:'vllm/v1/worker/gpu/model_runner.py',symbol:'GPUModelRunner.execute_model',scope:'GPUModelRunner.execute_model',within:'GPUModelRunner',anchor:'self.kv_connector.finish_forward()',lines:3,before:0}]});
+
+nodes.push(n('model-resume','返回模型 · 继续层循环','vllm','vllm/model_executor/models/deepseek_v2.py','return final_hidden_states.view(num_tokens, hidden_dim)','DeepseekV2MoE.forward','当前 MoE 层返回到 Decoder，再回到当前 PP stage 的层循环。Context 仍生效，剩余层可继续读取；模型整体返回才退出外层 Context。','本层 MoE 输出','模型下一步层计算的输入'));
+Object.assign(get('model-resume'),{scope:'DeepseekV2MoE.forward',within:'DeepseekV2MoE',lines:1,before:1});
+
+nodes.push(n('forward-entry','本层执行实现 · 协调两路计算','ascend',a+'fused_moe.py','def _forward_impl(','AscendMoERunner._forward_impl','同一个执行实现始终调用路由专家；若模型配置共享组件，则准备共享输入与事件，另行协调共享计算。不是将 Top-K 专家或 Token 拆成两个集合。','routed 输入、logits、可选 shared 输入','路由专家执行；配置时增加共享贡献与里程碑'));
+Object.assign(get('forward-entry'),{scope:'AscendMoERunner._forward_impl',within:'AscendMoERunner',lines:18,before:0});
+
+Object.assign(get('shared'),{file:a+'shared_experts.py',anchor:'def forward(',symbol:'AscendSharedExperts.forward',scope:'AscendSharedExperts.forward',within:'AscendSharedExperts',lines:59,before:0,summary:'接收共享输入与路由里程碑，完成共享 MLP；多流重叠由配置控制。MegaMoE 已融合时，Runner 跳过此独立接口。',input:'准备好的共享输入、路由里程碑与可选 Gate-Up 提交结果',output:'独立共享输出 shared_out'});delete get('shared').occurrence;
+
+Object.assign(get('sp-shard'),{title:'模型侧 SP：主输入 RS / residual 分片',repo:'vllm',file:'vllm/model_executor/models/deepseek_v2.py',symbol:'DeepseekV2DecoderLayer.forward',scope:'DeepseekV2DecoderLayer.forward',within:'DeepseekV2DecoderLayer',anchor:'hidden_states = tensor_model_parallel_reduce_scatter(hidden_states, 0)',lines:13,before:6,summary:'当前 DeepSeek MoE-SP 路径将 Attention 的 TP 部分结果求和并按 Token 分片；residual 在需要时直接 chunk。之后以 already_sequence_parallel=True 进入 MoE。',input:'Attention 各 TP 部分贡献、residual',output:'当前 rank 的有效 Token 分片及对齐 residual',additional:[{repo:'ascend',file:'vllm_ascend/models/common/ops/sequence_parallel.py',symbol:'_ascend_sp_shard_impl',scope:'_ascend_sp_shard_impl',within:undefined,anchor:'def _ascend_sp_shard_impl(',lines:14,before:0}]});
+Object.assign(get('control'),{title:'模型前设置 EPLB 采样资格',symbol:'AscendEPLBController.prepare_forward',anchor:'def prepare_forward(',scope:'AscendEPLBController.prepare_forward',within:'AscendEPLBController',lines:29,before:0,summary:'模型调用前设置采样资格、有效 Token 来源等；此处不执行专家，也不立刻重排权重。',input:'本批有效 Token、阶段、已绑定 state',output:'本步 should_record 等资格与来源信息',additional:[{file:'vllm_ascend/worker/v2/eplb.py',symbol:'AscendEPLBController.prepare_load',scope:'AscendEPLBController.prepare_load',within:'AscendEPLBController',anchor:'def prepare_load(',lines:6,before:0}]});
+Object.assign(get('async'),{title:'后台循环：规划与迁移',repo:'ascend',file:'vllm_ascend/patch/platform/patch_eplb.py',symbol:'_wrap_async_worker._run',scope:'_wrap_async_worker._run',within:undefined,anchor:'    def _run(',lines:16,before:0,additional:[{repo:'vllm',file:'vllm/distributed/eplb/async_worker.py',symbol:'start_async_worker',scope:'start_async_worker',within:undefined,anchor:'def start_async_worker(',lines:25,before:0}]});
+get('commit').title='前台提交 · 快照接口需核对';get('commit').summary='Ascend 包装预期在安装权重后刷新路由表、再确认消费；本站上游的提交入口位于 EplbModelState 方法，插件读取的是模块级函数，两者挂点不匹配，不能声称已连通。';
+get('commit').additional=[{repo:'vllm',file:'vllm/distributed/eplb/eplb_state.py',symbol:'EplbModelState._move_to_workspace',scope:'EplbModelState._move_to_workspace',within:'EplbModelState',anchor:'def _move_to_workspace(',lines:26,before:0}];
+nodes.push(n('offload-attach','部署挂载 Offload 包装','ascend','vllm_ascend/distributed/expert_transfer/expert_offload_utils.py','def expert_offload_weights(','expert_offload_weights','专家构造期间在主机分配参数；离开上下文后挂载 Offload 执行包装与逐层 Binding。加载完成后管理器再关联各层和全层池。','原生量化方法、配置与专家层','包装后的 quant_method、LayerOffloadBinding'));
+Object.assign(get('offload-attach'),{scope:'expert_offload_weights',lines:23,before:0});
+nodes.push(n('offload-restore','恢复原上下文 · 回到 MoE','ascend','vllm_ascend/distributed/expert_transfer/expert_offload_method.py','finally:','ExpertOffloadMoEMethod.apply','原量化执行结束后 finally 恢复原 MoE 通信实例；正常路径继续 RoutedExperts 的 Finalize，再返回 Runner。','专家执行结果、保存的原通信实例','原上下文已恢复；原 MoE 流程继续'));
+Object.assign(get('offload-restore'),{scope:'ExpertOffloadMoEMethod.apply',within:'ExpertOffloadMoEMethod',lines:2,before:0});
+
+manifest.audit.conclusion+=' 本次补链确认：本站上游提交入口是 EplbModelState 方法，Ascend patch 读取模块级函数；EPLB 图用接口对照标记此处，不能当作已验证连通的调用。';
+
+nodes.push(n('comm-result','执行结果返回父图','ascend',a+'moe_comm_method.py','class FusedExpertsResult:','FusedExpertsResult','fused_experts 返回专家输出、任务计数和事件；沿 apply 回到 RoutedExperts，随后才进入可选负载记录与 Finalize。','Combine 或融合实现产生的输出与元数据','FusedExpertsResult，交回父图执行主线'));
+get('comm-result').lines=12;
+Object.assign(get('fused'),{anchor:'    def fused_experts(',within:'FusedMC2CommImpl',scope:'FusedMC2CommImpl.fused_experts',symbol:'FusedMC2CommImpl.fused_experts',lines:18});
+
+Object.assign(get('prepare'),{file:a+'moe_comm_method.py',anchor:'    def prepare(',within:'MoECommMethod',scope:'MoECommMethod.prepare',symbol:'MoECommMethod.prepare',lines:16,summary:'主干在 Top-K 之前调用当前通信实例的 Prepare；按后端保存的 prepare_finalize 分发，首圆点展开具体实现。'});

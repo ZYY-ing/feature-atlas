@@ -40,7 +40,7 @@ export function applyUnifiedExamples(lessons,sceneLessons,scenes){
  put(sceneLessons.overview,'先数进程，再数本层专家，最后数本批任务。三者共用这套场景，但计数单位不同。',[
   T('三种数量分开看',['对象','数量','单位'],[['全部署','8','进程'],['两个 EP 组','每组 4','进程 / 组'],['本层路由专家','8；每进程 2','专家 / 层'],['本批 Top-2','4 × 2 = 8','专家任务']]),placement(),aPath()
  ]);
- put(sceneLessons.init,'沿用 EP 组 [0,1,4,5]。global 4 是 EP rank 2，持有 E4、E5；E5 的权重写入本地槽位 1。',[rankTable(),F('从建组走到加载',[['建组','[0,1,4,5]，组大小 4'],['分配','8 个专家 ÷ 4 进程 = 每进程 2 个'],['映射','global 4 的 expert_map[5] = 1'],['加载','checkpoint E5 → 本地槽位 1']])]);
+ put(sceneLessons.init,'沿用 EP 组 [0,1,4,5]。global 4 是 EP rank 2，持有 E4、E5；E5 的权重写入本地槽位 1。',[rankTable(),F('从启动到本地权重',[['接口注册','绑定 Ascend 工厂与 OOT 类'],['建组','[0,1,4,5]，组大小 4'],['工厂入口','传入 E8 / Top2 等本层配置'],['专家归属','global 4 的 expert_map[5] = 1'],['管线构造','分配 2 槽参数，创建 Runner / 通信实例'],['加载','checkpoint E5 → 本地槽位 1']])]);
  put(sceneLessons.forward,'仍跟踪来源 global 0 的 Token a。路由专家贡献来自 E1、E5，恢复后回到同一来源。',[aPath(),N('共享专家是可选扩展；基础例子暂不加入 S(a)，路由专家总数始终为 8。')]);
  put(sceneLessons.batch,'DP0 处理 a、b；DP1 处理 c、d。两边都用共同的最大有效 Token 数 2 选择通信类型。',[T('每批统一选择依据',['DP 来源','有效 Token 数','共同依据'],[['DP 0','2（a、b）','max(2,2) = 2'],['DP 1','2（c、d）','max(2,2) = 2']]),F('三个生命周期',[['初始化','预先创建通信实现'],['每批','select 返回通信枚举'],['每层','按 moe_config 取匹配实例']])]);
  put(sceneLessons.routing,'基础例子无冗余：a 选 E1、E5，它们分别在 global 0 和 global 4。',[routes(),aPath(),N('只有显式开启 EPLB 扩展后，才展示逻辑专家到多个物理副本的映射。')]);
@@ -55,8 +55,8 @@ export function applyUnifiedExamples(lessons,sceneLessons,scenes){
  ]);
  p('placement','固定 PP stage 0 的这一层：8 个专家在线性 EP4 中分配，每个进程持有该层 2 个专家。',[placement(),M('global 4 的 expert_map = [-1,-1,-1,-1,0,1,-1,-1]'),T('只看当前进程的映射',['专家','本地槽位'],[['E4',0],['E5',1],['其余专家','-1（不在 global 4）']])]);
  p('weights','checkpoint 里的 E5 仍然是 E5。本例由 global 4 / EP rank 2 将它写入本地槽位 1。',[F('专家身份 → 存储位置',[['checkpoint','当前层的 E5 权重'],['目标进程','global 4 / EP rank 2'],['本地映射','expert_map[5] = 1'],['写入','槽位 1 的权重及相应 scale']]),T('各进程加载本层 E5 时',['global rank','本卡 expert_map[5]','动作'],[[0,-1,'跳过本地写入'],[1,-1,'跳过本地写入'],[4,1,'写入槽位 1'],[5,-1,'跳过本地写入']])]);
- p('registration','每个 worker 都按同一平台接入 Ascend 实现；注册接口不改变专家的归属。',[F('本例的接口接入',[['vLLM 接口','MoERunner / RoutedExperts'],['OOT 注册','对应 Ascend 类'],['本地实例','global 4 持有 E4、E5']])]);
- p('factory','这一个 MoE 层使用 E=8、Top-K=2、EP size=4；global 4 创建的权重拥有者只分配 2 个本地专家槽。',[T('工厂构造的组件',['组件','本例职责'],[['Router','从 8 个逻辑专家中选 2 个'],['RoutedExperts','global 4 持有 E4、E5'],['Runner','编排 routed / 可选 shared 输出']])]);
+ p('registration','每个 worker 都按同一平台接入 Ascend 实现；注册接口不改变专家的归属。',[F('本例的接口接入',[['vLLM 接口','MoERunner / RoutedExperts'],['OOT 注册','对应 Ascend 类'],['此时状态','接口绑定就绪，尚未分配专家槽']])]);
+ p('factory','当前进入 E8 / Top2 这一层的工厂；下面的组件将在后续“专家归属”和“Runner 与通信实例”中依次构造。',[T('工厂将构造的组件',['组件','本例职责'],[['Router','从 8 个逻辑专家中选 2 个'],['RoutedExperts','global 4 持有 E4、E5'],['Runner','编排 routed / 可选 shared 输出']])]);
  p('runner','Runner 编排同一 Token a 的前向；最终将 E1、E5 的贡献恢复并合并。',[aPath()]);
  p('transform','教学层不设置 latent 输入投影，因此 a 的有效隐藏维仍为 H；不临时换一组模型维度。',[T('本例的输入引用',['输入','有效形状','用途'],[['routed 输入 a','[1,H]','路由专家'],['shared 输入 a','[1,H]','仅在共享分支开启时使用']]),N('真实模型若设置 latent 变换，继续按上面的原理与源码阅读；本例固定身份变换。')]);
  p('routed',sceneLessons.routed.example,sceneLessons.routed.exampleDetails);
@@ -65,7 +65,7 @@ export function applyUnifiedExamples(lessons,sceneLessons,scenes){
  p('setup','初始化时为这层 E=8、每进程 2 个本地专家的配置注册通信对象，forward 再复用。',[F('注册与查找',[['配置','EP size=4，E_local=2'],['初始化注册','可用通信实现'],['每批选择','ALLGATHER / A2A / MC2 / 融合'],['每层查找','按类型与执行配置取实例']])]);
  p('prepare','本批 a～d 在 SP 后分属四个进程。Prepare 按选中的协议准备这些输入，不再将已经分好的 Token 重切一次。',[T('只比较有效 Token 行',['后端阅读路径','本例准备阶段'],[['AllGather','聚合四份分片：共 4 个有效 Token'],['All-to-All / MC2','直接路由局部分片；各进程 1 个有效 Token']]),N('实际张量还可能包含图执行 padding、mask 或量化 scale；上表不是设备缓冲大小。')]);
  p('router',sceneLessons.routing.example,[routes(),T('a 的选择结果与执行位置',['专家','权重','global rank','EP rank','槽位'],[['E1',.7,0,0,1],['E5',.3,4,2,1]])]);
- p('quant','同一张 Top-K 表交给量化方法；E1、E5 的身份和来源 a 保持不变。',[F('委派，不另选专家',[['输入','a，IDs=[E1,E5]，α=[0.7,0.3]'],['量化契约','权重 / scale / 激活格式'],['通信方法','fused_experts 执行这批任务']])]);
+ p('quant','同一张 Top-K 表交给专家计算方法；本页采用未量化示例，E1、E5 的身份和来源 a 保持不变。',[F('委派，不另选专家',[['输入','a，IDs=[E1,E5]，α=[0.7,0.3]'],['当前实现','AscendUnquantizedFusedMoEMethod；QuantType.NONE'],['通信方法','fused_experts 执行这批任务']])]);
  p('comm',sceneLessons.comm.example,sceneLessons.comm.exampleDetails);
  p('alltoall','a 的 E1 在来源 global 0 本地计算，E5 任务发送给 global 4。其他 Token 沿用同一张路由表。',[aPath(),work()]);
  p('mlp','固定观察 global 4：本地专家 E4 处理 d，E5 处理 a、c，共 3 项任务。',[T('本地分组输入',['槽位','专家','Token','计数','累计边界'],[[0,'E4','d',1,1],[1,'E5','a、c',2,3]]),F('常见 SwiGLU 的有效数据形状',[['GMM1','[3,H] → gate/up：[3,2I]'],['激活','SiLU(gate) ⊙ up：[3,I]'],['GMM2','投回 H：[3,H]']]),N('这是数学数据契约；实际格式与融合边界按量化实现读取。')]);
@@ -109,12 +109,26 @@ export function applyUnifiedExamples(lessons,sceneLessons,scenes){
  const commScene=scenes.find(s=>s.id==='comm');
  const backendExamples={
   ALLTOALL:['每进程一个局部 Token，按目标专家发送同一批任务。',[aPath(),work()]],
-  ALLGATHER:[lessons.allgather.example,lessons.allgather.exampleDetails],
+  ALLGATHER:['父图 Prepare 已聚合 a～d；本子图只计算本卡专家贡献，返回后再由父图 Finalize 归约。',[T('本卡任务与子图边界',['位置','global4 的工作'],[['本地 Dispatch','从聚合输入取 d→E4、a/c→E5'],['MLP / 本地 Combine','计算并还原本卡专家贡献'],['返回父图','Finalize 归约各卡贡献并恢复来源分片']])]],
   MC2:[lessons.mc2.example,lessons.mc2.exampleDetails],
-  FUSED_MC2:[lessons.fused.example,lessons.fused.exampleDetails]
+  FUSED_MC2:['同一批 Top-K 进入 FusedMC2CommImpl.fused_experts 覆盖实现；融合返回后继续父图。',[F('覆盖实现的边界',[['融合执行','按实际支持分支完成通信和专家计算'],['返回','FusedExpertsResult 沿 apply 返回'],['父图继续','可选负载记录 → 配对 Finalize']])]]
  };
  for(const [key,[example,exampleDetails]] of Object.entries(backendExamples))commScene.variants[key].lesson={...sceneLessons.comm,example,exampleDetails,exampleContext:baseContext};
  // Aliased lesson objects already share these fields; every node is explicit.
+ put(lessons['route-target'],'基础 E8/EP4 示例中，a 的 IDs=[1,5]、weights=[0.7,0.3] 已由 Router 返回；接下来进入同一次专家执行。',[T('Router 结果交给执行方法',['数据','传入 apply 的值'],[['hidden_states','准备后的 a 特征'],['topk_ids','[[1,5]]'],['topk_weights','[[0.7,0.3]]']])]);
+ for(const id of ['context-active','batch-model','batch-return','model-resume','forward-entry'])lessons[id].exampleContext=baseContext;
+ lessons['context-active'].exampleDetails=[T('本批数据向层内传递',['范围','值 / 操作'],[['DP0 / DP1','[a,b] / [c,d]；共同选择依据2'],['Context','保存MoECommType与DPMetadata'],['每层RoutedExperts','读取类型 + 本层moe_config → 已注册实例']])];
+ lessons['batch-model'].exampleDetails=[F('同一次模型调用',[['模型层循环','只执行当前PP stage的层'],['当前MoE层','SP分片后 global0持有a'],['路由专家','a→E1/E5，得到本层yₐ'],['返回模型','继续其余层，最后才退出Context']])];
+ lessons['batch-return'].exampleDetails=[T('不要混淆的两种返回',['返回点','Context状态'],[['单层MoE → 模型','仍然生效，继续剩余层'],['整个模型 → GPUModelRunner','退出with，恢复旧Context']])];
+ lessons['forward-entry'].exampleDetails=[T('同一个a的两个计算分支',['分支','输入','贡献'],[['始终执行 routed','同一个a；Top2=E1/E5','0.7F₁(a)+0.3F₅(a)'],['模型可选 shared','同一个a的共享输入','S(a)，不参与Top-K']]),N('基础示例未配置共享；开启共享是同拓扑下的可选扩展，不改变8个路由专家的身份。')];
+ lessons['offload-attach'].exampleContext=offloadContext;lessons['offload-restore'].exampleContext=offloadContext;
+ lessons['sp-meta'].exampleDetails.push(M('DP=[2,2] → ceil(/2)=[1,1] → repeat_interleave(2)=[1,1,1,1]'),N('local_sizes对齐EP内各来源，可能含执行padding；本例恰好无补行。'));
+ lessons['sp-shard'].exampleDetails.unshift(N('当前DeepSeek主输入经TP ReduceScatter；residual直接按行chunk。下面展示的是分片结果，不是再次切分主输入。'));
+ lessons.control.example='同一EP4扩展，E8+冗余4；模型前只设置本步采样资格。专家任务计数在层内执行后才写入。';lessons.control.exampleDetails=[T('采样资格与实际记录',['阶段','做什么'],[['模型前','根据阶段/窗口设置should_record'],['层内专家后','按资格record_load'],['后续采样阶段','成功返回后推进窗口']])];
+ p('prepare','仍是 a～d 的同一次批次：A2A / MC2 准备局部输入；AllGather 在父图选专家前聚合。',[F('接续父图 Prepare',[['输入准备','当前后端产生 MoEPrepareOutput'],['返回父图','继续 Router / Top-K'],['之后','专家计算方法再进入 fused_experts']])]);
+ p('finalize','同一批专家执行已返回；AllGather 在此对本卡贡献归约并恢复来源分片。',[F('接续父图 Finalize',[['已有结果','fused_experts 返回，按条件记录负载'],['配对恢复','同一后端 Finalize'],['返回','来源布局的 routed_out 交回 Runner']])]);
+ p('comm-result','a 的专家贡献已经计算；返回父图继续可选记录与 Finalize。AG 此时仍可能只有本卡贡献。',[T('返回边界',['当前位置','下一步'],[['fused_experts 返回 FusedExpertsResult','经 apply 返回 RoutedExperts'],['父图继续','可选 record_load → Finalize']])]);
+ for(const v of Object.values(scenes.find(s=>s.id==='routed').variants))v.lesson={...sceneLessons.routed};
  for(const [id,l] of Object.entries(lessons))if(!l.exampleContext)throw Error('Missing unified example: '+id);
  for(const [id,l] of Object.entries(sceneLessons))if(!l.exampleContext)throw Error('Missing framework example: '+id);
  if(oldLoads.join(',')!=='3,1,3,1'||newLoads.join(',')!=='2,2,2,2')throw Error('Worked-example task counts changed');

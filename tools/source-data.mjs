@@ -32,7 +32,7 @@ export function extract(cache,n){
  if(!candidates.length)throw Error(n.symbol+': anchor not found: '+n.anchor);
  if(candidates.length>1&&!n.occurrence)throw Error(n.symbol+': ambiguous anchor: '+n.anchor);
  const at=n.occurrence==='last'?candidates.at(-1):candidates[0];
- const start=Math.max(lower,at-2),end=Math.min(upper,at+(n.lines||30));const code=lines.slice(start,end).join('\n');
+ const start=Math.max(lower,at-(n.before??2)),end=Math.min(upper,at+(n.lines||30));const code=lines.slice(start,end).join('\n');
  const ver=versions[n.repo];
  return {repo:ver.repo,sha:ver.sha,file:n.file,symbol:n.symbol,start:start+1,end,line:at+1,code,sourceKey:sourceKey(n),hash:hash(code),url:`https://github.com/${ver.repo}/blob/${ver.sha}/${n.file}#L${start+1}-L${end}`};
 }
