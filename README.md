@@ -32,6 +32,8 @@ npm run build
 
 MoE 前向、路由主线、Router 与四个通信后端均有模块间调用圆点，包含父框架入口、跨仓模板/覆盖、可选共享与 MRv2 采样分支。分阶段 MLP 用未量化 SwiGLU 展示 GMM hooks；融合后端不重复经过普通 MLP。首页区分 SP 布局接入、EPLB 跨批次反馈及当前快照与 EP/EPLB 互斥的 Offload 替代路径。
 
+Offload 的“复用量化专家执行”对应 `AscendFusedMoEMethod.apply`：前一圆点由包装的 `super().apply` 进入，模块内委派具体量化方案。后一圆点沿返回栈执行包装的 `finally`、恢复原通信实例，再由 RoutedExperts 调用 `MoECommMethod.finalize`；最后的“恢复后完成 MoE 输出”对应此 Finalize。异常会执行清理并向上传播，不继续 Finalize。
+
 顶部“笔记管理”是唯一导入导出入口，覆盖当前特性的全部已索引源码。一次导入后，各模块和调用图中同一代码行共用这份笔记，不必逐模块导入；各源码页不重复管理窗口。它不会给未写过笔记的行自动生成注释；其他源码版本仍需分别匹配。
 
 ## 内容范围

@@ -44,7 +44,7 @@ const residencyExec=P('offload-residency-exec','驻留 / 全层池 → 原量化
  K(binding,'eager：decode 且并集可容纳才走驻留槽；其余走全层池。',[S(C(binding,'if not manager.has_prefill:',4,0))]),
  K(C(binding,'slot_to_expert, expert_loads = self.plan_expert_loads(',2,0),'保留命中，补齐缺失后再更新映射。',[S(C(binding,'slot_to_expert, expert_loads = self.plan_expert_loads(',2,0),'计划并装入缺失','implementation'),L(A(manager,'LayerOffloadBinding.plan_expert_loads'),'缺失 / 可替换槽位'),L(A(manager,'LayerOffloadBinding.load_resident'),'复制完成后更新槽位表'),L(A('vllm_ascend/distributed/expert_transfer/expert_weight_transfer.py','TorchExpertTransfer.copy_experts'),'实际专家权重复制'),L(A(utils,'ExpertMapBuffer.remap'),'逻辑 ID 到驻留 ID'),S(returnViews,'返回驻留视图与匹配通信对象','result')],{type:'operation',title:'Decode 且 U≤slots：驻留槽',kind:'return',label:'返回执行视图'}),
  K(wrapper,'准备返回后临时安装执行通信实例。',[S(C(wrapper,'_EXTRA_CTX.moe_comm_method = execution_comm',9,0),'super 调用使用本批权重 / ID')],{kind:'inheritance',label:'super.apply'}),
- terminal(native,'return self.quant_method.apply(',9)
+ terminal(native,'def apply(',9)
  ],{description:'Offload 复用的是支持 MXFP 的原量化 scheme 接口，不接到未量化 GMM 示例。驻留 / 全层池都会给同一执行方法交付一致的权重视图。'});
 residencyExec.nodes[0].sources=[C(binding,'if not manager.has_prefill:',4,0)];residencyExec.nodes[0].inspection={steps:[{sourceIndex:0,title:'工作集路径判断',role:'implementation',note:'仅展示阶段与容量判断，分支工作在下方节点。'}]};
 residencyExec.nodes[1].slot=[1,3];
@@ -53,10 +53,10 @@ residencyExec.nodes.push({id:'full-pool',row:1,slot:[4,3],definition:pool,type:'
 residencyExec.edges[0]=edge('n0','n1','decode 且可容纳','conditional',[L(C(binding,'slot_to_expert, expert_loads = self.plan_expert_loads(',2,0),'驻留分支','branch')]);
 residencyExec.edges.push(edge('n0','full-pool','prefill / 超容量','conditional',[L(C(binding,'ExpertWeightView(layer, manager.full_pool.load_layer(self))',4,0),'全层池分支','branch')]));
 residencyExec.edges.push(edge('full-pool','n2','返回全层视图','return',[S(C(pool,'TorchExpertTransfer.copy_experts(',7,0),'全层池装载','implementation'),L(C(binding,'ExpertWeightView(layer, manager.full_pool.load_layer(self))',4,0),'调用者接回权重、原 Top-K 与全层通信配置','resume')]));
-const restore=P('offload-exec-restore','原量化返回 → 恢复上下文与输出','offload-exec','offload-restore','原 scheme 专家执行结果','原 MoE 通信实例恢复；继续本层 Finalize',[
- K(native,'量化 scheme 的实际计算返回同一包装栈。',[S(C(native,'return self.quant_method.apply(',9,0),'委派返回位置','result')],{kind:'return',label:'返回 Offload 包装'}),
+const restore=P('offload-exec-restore','原量化返回 → 恢复上下文与输出','offload-exec','offload-restore','具体量化方案经 AscendFusedMoEMethod.apply 返回的专家结果','原 MoE 通信实例已恢复；进入本层 Finalize',[
+ K(native,'具体量化方案返回后，沿 super().apply 返回 Offload 包装。',[L(C(native,'return self.quant_method.apply(',8,0),'具体量化方案的返回位置','result'),L(C(wrapper,'return super().apply(',8,0),'回到 Offload 包装的调用位置','resume')],{kind:'return',label:'返回 Offload 包装'}),
  K(wrapper,'正常 / 异常离开包装都恢复原通信对象。',[S(C(wrapper,'finally:',2,0),'恢复上下文','result')],{kind:'return',label:'正常返回 routed forward'}),
- K(r.routed,'本配置没有 EPLB state，继续原本的 Finalize。',[S(C(r.routed,'routed_out = _EXTRA_CTX.moe_comm_method.finalize(',5,0))]),
- terminal(r.finalize,'hidden_states = self.prepare_finalize.finalize(',3)
- ]);
+ K(r.routed,'Offload 包装正常返回后，使用恢复的原通信实例做 Finalize。',[S(C(r.routed,'routed_out = _EXTRA_CTX.moe_comm_method.finalize(',5,0)),L(C(r.routed,'fused_experts_results: FusedExpertsResult = self.quant_method.apply(',8,0),'包装返回至此调用者','resume')]),
+ terminal(r.finalize,'def finalize(',6)
+ ],{description:'接续上一模块的具体量化执行：返回父类 → Offload finally 恢复 original_comm → 正常返回 RoutedExperts → 进入原通信实例的 Finalize。异常同样执行 finally，但不会继续 Finalize。'});
 export const offloadPaths=[entry,toAttach,toRouter,routerResidency,residencyExec,restore];

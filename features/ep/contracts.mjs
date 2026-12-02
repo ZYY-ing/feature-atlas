@@ -3,7 +3,7 @@
 const samples={
  'comm-result':['同次 Combine 或融合算子的输出、专家任务计数和事件','FusedExpertsResult；经 apply 回到父图，AG 输出此时仍可能只是本卡贡献'],
  'offload-attach':['单worker、E8、支持的MXFP原量化方法','quant_method成为Offload包装；每层已有Binding，等待加载与管理器初始化'],
- 'offload-restore':['原scheme的a输出；保存的original_comm','恢复original_comm，正常路径继续Finalize，a的逻辑结果不变'],
+ 'offload-restore':['a 的专家结果 routed_out；original_comm 已在前一圆点恢复；原输出布局参数','原实例 Finalize 返回 a 的输出 [1,H]；逻辑结果不变'],
  'forward-entry':['同一个a的routed输入与可选shared输入；当前Context','总执行routed；配置S时协调S(a)，融合时不重复执行'],
  'model-resume':['本层a的yₐ及布局契约；本批Context仍生效','当前层结果返回模型；后续层继续变换特征'],
  'context-active':['本批通信类型、DPMetadata；DP尺寸=[2,2]','当前Context已安装；_EXTRA_CTX可读取本批类型；各层尚未绑定实例'],
@@ -54,7 +54,7 @@ const samples={
  mapping:['逻辑 Top-K 保持不变，例如 b→E1、c→E5；已提交副本表','示例选择 b→物理5（global1槽2），c→物理11（global5槽2）'],
  'offload-check':['独立单 worker / EP1；8 个逻辑专家；驻留槽2、全层池8','满足支持矩阵则允许；EP4+Offload 在本快照被拒绝，不沿用 EP 主线'],
  residency:['单 worker 的 a～d；Top-K 并集={E1,E2,E4,E5,E7}，U=5','5>驻留槽2，选全层池；若只执行 a，U=2，可使用驻留槽'],
- 'offload-exec':['单 worker 单独执行 a；E1/E5 权重已就绪；逻辑 ID→设备槽位','仍得到 0.7 F₁(a)+0.3 F₅(a)；finally 恢复临时权重视图与上下文']
+ 'offload-exec':['单 worker 单独执行 a；E1/E5 权重视图与槽位 ID 已就绪；系数=[0.7,0.3]','具体方案的专家结果；沿 super().apply 返回后，下一圆点恢复通信上下文']
 };
 const framework={
  overview:['并行配置、模型专家配置、请求 Token','DP2/PP2/TP2/PCP1；本层 E8、Top2；a～d','完成部署和 MoE 前向；可选负载反馈','两个 EP 组各4进程；当前层四份有效输出 [1,H]'],

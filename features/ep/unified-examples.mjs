@@ -102,7 +102,8 @@ export function applyUnifiedExamples(lessons,sceneLessons,scenes){
  put(sceneLessons.offload,'本节显式切换成单 worker 对照。逻辑专家仍是 E0～E7，a～d 的 Top-K 也不改变。',[T('资源方式确实不同',['项目','EP 主线','Offload 对照'],[['进程数','8','1'],['EP size','4','1'],['本层逻辑专家','8','8'],['权重来源','其他 EP 进程','主机权重存储']]),offRoutes(),N('本快照不能 EP4 + Offload 同开；2 个驻留槽不代表设备总容量只容纳 2 个专家，还需容纳单层全专家池。')],offloadContext);
  p('offload-check',sceneLessons.offload.example,sceneLessons.offload.exampleDetails,offloadContext);
  p('residency','仍使用 a～d：本批专家并集为 {E1,E2,E4,E5,E7}，U=5。假设常驻槽只有 2 个。',[T('工作集范围与分支',['范围','需要专家数','执行路径'],[['只观察 a 的一次 decode','E1、E5：2','可使用驻留槽'],['整个 a～d 批次','并集 5','超出驻留容量，使用全层池'],['prefill','本层全部 8 个','使用全层池']]),N('全层池可跨层复用。权重可存主机，专家计算仍在 NPU。')],offloadContext);
- p('offload-exec','对 a 单独执行时，把 E1、E5 的逻辑 ID 映射到已经就绪的驻留槽；结束后恢复视图。',[F('同一 a 的 Offload 执行',[['逻辑选择','a → E1、E5'],['准备权重','从主机补齐设备工作集'],['原量化执行','仍计算 E1、E5 的贡献'],['finally','恢复临时权重与上下文']])],offloadContext);
+ p('offload-exec','对 a 单独执行时，E1、E5 的权重视图和槽位 ID 已在上一圆点就绪；本模块委派具体量化方案计算。',[F('同一次专家执行',[['前一圆点','准备执行视图，super().apply 进入父类'],['当前模块','AscendFusedMoEMethod.apply → 具体 scheme.apply'],['返回结果','仍为 E1、E5 对 a 的专家贡献'],['下一圆点','沿栈返回 → finally 恢复 → 原 Finalize 入口']])],offloadContext);
+ p('offload-restore','a 的专家结果沿前一圆点返回，original_comm 已恢复；这里接续原 Finalize。',[F('恢复之后继续输出',[['进入本模块','MoECommMethod.finalize'],['后处理委派','原实例的 prepare_finalize.finalize'],['返回原 MoE','a 的输出 [1,H]，逻辑贡献保持不变']])],offloadContext);
 
  // A node reused by the Offload scene must not show the EP4 example there.
  const offloadScene=scenes.find(s=>s.id==='offload');

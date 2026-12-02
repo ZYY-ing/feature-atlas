@@ -4624,47 +4624,51 @@
       "id": "offload-exec",
       "title": "复用量化专家执行",
       "repo": "ascend",
-      "file": "vllm_ascend/distributed/expert_transfer/expert_offload_method.py",
+      "file": "vllm_ascend/quantization/method_adapters.py",
       "anchor": "    def apply(",
-      "symbol": "ExpertOffloadMoEMethod.apply",
-      "summary": "临时切换执行权重视图与通信对象，使用原生量化计算，finally 恢复上下文。",
-      "input": "已驻留权重、物理槽位 ID",
-      "output": "保持逻辑路由语义的输出",
+      "symbol": "AscendFusedMoEMethod.apply",
+      "summary": "Offload 包装通过 super().apply 进入此父类适配器，再由 self.quant_method.apply 委派具体 MXFP 量化方案。返回后沿下一圆点恢复通信上下文。",
+      "input": "准备好的执行权重视图、槽位 ID、Token 与路由系数",
+      "output": "具体量化方案返回的专家结果",
       "note": "",
+      "scope": "AscendFusedMoEMethod.apply",
+      "within": "AscendFusedMoEMethod",
+      "lines": 17,
+      "before": 0,
       "lesson": {
-        "why": "执行包装器把本批已就绪权重临时作为原量化方法的输入，并将逻辑选择转成执行槽位。原方法完成后恢复上下文，防止下一层误用本批视图。",
+        "why": "上一圆点已准备好权重视图与槽位 ID，并由 Offload 包装的 super().apply 进入本父类适配器。这里将输入原样委派给具体 MXFP 量化方案；Offload 的准备与恢复不在这里重复执行。",
         "steps": [
-          "保存原权重与通信上下文。",
-          "安装执行视图，调用原 quant_method.apply。",
-          "finally 恢复原状态，即使执行抛异常也不遗留替换。"
+          "接收 execution_layer、physical_topk_ids 和原路由系数。",
+          "self.quant_method.apply 执行具体量化方案。",
+          "专家结果沿调用栈返回，下一圆点继续 finally 恢复。"
         ],
-        "formula": "逻辑专家 ID → 驻留 slot ID → 原量化执行方法",
-        "example": "对 a 单独执行时，把 E1、E5 的逻辑 ID 映射到已经就绪的驻留槽；结束后恢复视图。",
+        "formula": "ExpertOffloadMoEMethod.apply → super().apply → AscendFusedMoEMethod.apply → scheme.apply",
+        "example": "对 a 单独执行时，E1、E5 的权重视图和槽位 ID 已在上一圆点就绪；本模块委派具体量化方案计算。",
         "read": [
-          "看原方法调用的参数。",
-          "检查 finally 恢复的字段是否覆盖临时修改。"
+          "当前源码看父类 self.quant_method.apply 的委派。",
+          "下一圆点从此处返回，继续 Offload finally；不再次进入包装入口。"
         ],
         "trap": "",
         "exampleDetails": [
           {
             "type": "flow",
-            "caption": "同一 a 的 Offload 执行",
+            "caption": "同一次专家执行",
             "steps": [
               {
-                "title": "逻辑选择",
-                "text": "a → E1、E5"
+                "title": "前一圆点",
+                "text": "准备执行视图，super().apply 进入父类"
               },
               {
-                "title": "准备权重",
-                "text": "从主机补齐设备工作集"
+                "title": "当前模块",
+                "text": "AscendFusedMoEMethod.apply → 具体 scheme.apply"
               },
               {
-                "title": "原量化执行",
-                "text": "仍计算 E1、E5 的贡献"
+                "title": "返回结果",
+                "text": "仍为 E1、E5 对 a 的专家贡献"
               },
               {
-                "title": "finally",
-                "text": "恢复临时权重与上下文"
+                "title": "下一圆点",
+                "text": "沿栈返回 → finally 恢复 → 原 Finalize 入口"
               }
             ]
           }
@@ -4698,41 +4702,41 @@
         },
         "io": {
           "input": {
-            "meaning": "已驻留权重、物理槽位 ID",
-            "sample": "单 worker 单独执行 a；E1/E5 权重已就绪；逻辑 ID→设备槽位"
+            "meaning": "准备好的执行权重视图、槽位 ID、Token 与路由系数",
+            "sample": "单 worker 单独执行 a；E1/E5 权重视图与槽位 ID 已就绪；系数=[0.7,0.3]"
           },
           "output": {
-            "meaning": "保持逻辑路由语义的输出",
-            "sample": "仍得到 0.7 F₁(a)+0.3 F₅(a)；finally 恢复临时权重视图与上下文"
+            "meaning": "具体量化方案返回的专家结果",
+            "sample": "具体方案的专家结果；沿 super().apply 返回后，下一圆点恢复通信上下文"
           }
         }
       },
       "evidence": {
         "repo": "vllm-project/vllm-ascend",
         "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
-        "file": "vllm_ascend/distributed/expert_transfer/expert_offload_method.py",
-        "symbol": "ExpertOffloadMoEMethod.apply",
-        "start": 38,
-        "end": 63,
-        "line": 40,
-        "code": "        layer._expert_offload_binding.initialize_storage(layer)\n\n    def apply(\n        self,\n        layer: torch.nn.Module,\n        x: torch.Tensor,\n        topk_weights: torch.Tensor,\n        topk_ids: torch.Tensor,\n        shared_experts=None,\n        shared_experts_input: torch.Tensor | None = None,\n    ) -> torch.Tensor:\n        original_comm = _EXTRA_CTX.moe_comm_method\n        try:\n            execution_layer, physical_topk_ids, execution_comm = layer._expert_offload_binding.prepare(layer, topk_ids)\n            _EXTRA_CTX.moe_comm_method = execution_comm\n            return super().apply(\n                layer=execution_layer,\n                x=x,\n                topk_weights=topk_weights,\n                topk_ids=physical_topk_ids,\n                shared_experts=shared_experts,\n                shared_experts_input=shared_experts_input,\n            )\n        finally:\n            _EXTRA_CTX.moe_comm_method = original_comm\n",
-        "sourceKey": "25b32e32e76f4899e9742528",
-        "hash": "ab2a9e89bd981609672fc3435c822f28939025fb0438ac343ee5378000d8b4b0",
-        "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/expert_transfer/expert_offload_method.py#L38-L63"
+        "file": "vllm_ascend/quantization/method_adapters.py",
+        "symbol": "AscendFusedMoEMethod.apply",
+        "start": 325,
+        "end": 341,
+        "line": 325,
+        "code": "    def apply(\n        self,\n        layer: torch.nn.Module,\n        x: torch.Tensor,\n        topk_weights: torch.Tensor,\n        topk_ids: torch.Tensor,\n        shared_experts=None,\n        shared_experts_input: torch.Tensor | None = None,\n    ) -> torch.Tensor:\n        return self.quant_method.apply(\n            layer=layer,\n            x=x,\n            topk_weights=topk_weights,\n            topk_ids=topk_ids,\n            shared_experts=shared_experts,\n            shared_experts_input=shared_experts_input,\n        )",
+        "sourceKey": "883adcfea6dff33ebfd8e1f5",
+        "hash": "eb3ed323fb37fb5c0f5305a18c3857d558311b629e0e0645140e375122b59af9",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/quantization/method_adapters.py#L325-L341"
       },
       "sources": [
         {
           "repo": "vllm-project/vllm-ascend",
           "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
-          "file": "vllm_ascend/distributed/expert_transfer/expert_offload_method.py",
-          "symbol": "ExpertOffloadMoEMethod.apply",
-          "start": 38,
-          "end": 63,
-          "line": 40,
-          "code": "        layer._expert_offload_binding.initialize_storage(layer)\n\n    def apply(\n        self,\n        layer: torch.nn.Module,\n        x: torch.Tensor,\n        topk_weights: torch.Tensor,\n        topk_ids: torch.Tensor,\n        shared_experts=None,\n        shared_experts_input: torch.Tensor | None = None,\n    ) -> torch.Tensor:\n        original_comm = _EXTRA_CTX.moe_comm_method\n        try:\n            execution_layer, physical_topk_ids, execution_comm = layer._expert_offload_binding.prepare(layer, topk_ids)\n            _EXTRA_CTX.moe_comm_method = execution_comm\n            return super().apply(\n                layer=execution_layer,\n                x=x,\n                topk_weights=topk_weights,\n                topk_ids=physical_topk_ids,\n                shared_experts=shared_experts,\n                shared_experts_input=shared_experts_input,\n            )\n        finally:\n            _EXTRA_CTX.moe_comm_method = original_comm\n",
-          "sourceKey": "25b32e32e76f4899e9742528",
-          "hash": "ab2a9e89bd981609672fc3435c822f28939025fb0438ac343ee5378000d8b4b0",
-          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/expert_transfer/expert_offload_method.py#L38-L63"
+          "file": "vllm_ascend/quantization/method_adapters.py",
+          "symbol": "AscendFusedMoEMethod.apply",
+          "start": 325,
+          "end": 341,
+          "line": 325,
+          "code": "    def apply(\n        self,\n        layer: torch.nn.Module,\n        x: torch.Tensor,\n        topk_weights: torch.Tensor,\n        topk_ids: torch.Tensor,\n        shared_experts=None,\n        shared_experts_input: torch.Tensor | None = None,\n    ) -> torch.Tensor:\n        return self.quant_method.apply(\n            layer=layer,\n            x=x,\n            topk_weights=topk_weights,\n            topk_ids=topk_ids,\n            shared_experts=shared_experts,\n            shared_experts_input=shared_experts_input,\n        )",
+          "sourceKey": "883adcfea6dff33ebfd8e1f5",
+          "hash": "eb3ed323fb37fb5c0f5305a18c3857d558311b629e0e0645140e375122b59af9",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/quantization/method_adapters.py#L325-L341"
         }
       ]
     },
@@ -8464,32 +8468,53 @@
     },
     {
       "id": "offload-restore",
-      "title": "恢复原上下文 · 回到 MoE",
+      "title": "恢复后完成 MoE 输出",
       "repo": "ascend",
-      "file": "vllm_ascend/distributed/expert_transfer/expert_offload_method.py",
-      "anchor": "finally:",
-      "symbol": "ExpertOffloadMoEMethod.apply",
-      "summary": "原量化执行结束后 finally 恢复原 MoE 通信实例；正常路径继续 RoutedExperts 的 Finalize，再返回 Runner。",
-      "input": "专家执行结果、保存的原通信实例",
-      "output": "原上下文已恢复；原 MoE 流程继续",
+      "file": "vllm_ascend/ops/fused_moe/moe_comm_method.py",
+      "anchor": "def finalize(",
+      "symbol": "MoECommMethod.finalize",
+      "summary": "前一圆点已执行 Offload 的 finally 并恢复原通信实例；正常返回后，本模块使用原实例配对的 finalize 完成输出布局处理，再返回路由专家流程。",
+      "input": "专家输出、已恢复的原通信实例与输出布局参数",
+      "output": "完成 Finalize 的 routed_out",
       "note": "",
-      "scope": "ExpertOffloadMoEMethod.apply",
-      "within": "ExpertOffloadMoEMethod",
-      "lines": 2,
+      "scope": "MoECommMethod.finalize",
+      "within": "MoECommMethod",
+      "lines": 8,
       "before": 0,
       "lesson": {
-        "why": "Offload 只在原量化执行期间临时替换通信实例。finally 恢复后，正常路径回到原 routed forward 的 Finalize，避免下一层误用本次执行视图。",
+        "why": "前一圆点已恢复 original_comm 并正常返回 RoutedExperts。本模块从 MoECommMethod.finalize 接续，调用原通信实例配对的后处理，完成输出布局恢复。",
         "steps": [
-          "原 scheme 结束返回 Offload 包装。",
-          "finally 恢复 original_comm，异常离开也会执行。",
-          "正常返回继续 RoutedExperts Finalize 和 Runner 输出处理。"
+          "接收专家结果中的 routed_out 及布局参数。",
+          "调用原实例的 prepare_finalize.finalize。",
+          "返回处理后的 routed_out，继续原 MoE 的输出流程。"
         ],
-        "formula": "save(comm) → prepare / native apply → finally restore(comm) → Finalize",
-        "example": "a 的贡献仍是0.7F₁(a)+0.3F₅(a)；槽位选择不改变逻辑专家身份。",
+        "formula": "finally 恢复 original_comm → RoutedExperts → MoECommMethod.finalize → prepare_finalize.finalize",
+        "example": "a 的专家结果沿前一圆点返回，original_comm 已恢复；这里接续原 Finalize。",
         "read": [
-          "圆点看 super.apply、finally 和 routed Finalize。"
+          "当前源码看 MoECommMethod.finalize 的后处理委派与返回。",
+          "恢复 original_comm 的 finally 在前一圆点中，不在此处再执行一次。"
         ],
-        "trap": "这里不调用 EPLB step；Offload 对照配置没有 EP/EPLB/SP。",
+        "trap": "异常路径会执行 finally 后传播异常，不继续本模块；Offload 对照配置没有 EP/EPLB/SP。",
+        "exampleDetails": [
+          {
+            "type": "flow",
+            "caption": "恢复之后继续输出",
+            "steps": [
+              {
+                "title": "进入本模块",
+                "text": "MoECommMethod.finalize"
+              },
+              {
+                "title": "后处理委派",
+                "text": "原实例的 prepare_finalize.finalize"
+              },
+              {
+                "title": "返回原 MoE",
+                "text": "a 的输出 [1,H]，逻辑贡献保持不变"
+              }
+            ]
+          }
+        ],
         "exampleContext": {
           "title": "独立对照 · 单 worker / EP1",
           "text": "本快照不支持 EP4 + Offload。仅在本节切换单 worker，保留本层 8 个逻辑专家和 a～d 的 Top-K。",
@@ -8519,41 +8544,41 @@
         },
         "io": {
           "input": {
-            "meaning": "专家执行结果、保存的原通信实例",
-            "sample": "原scheme的a输出；保存的original_comm"
+            "meaning": "专家输出、已恢复的原通信实例与输出布局参数",
+            "sample": "a 的专家结果 routed_out；original_comm 已在前一圆点恢复；原输出布局参数"
           },
           "output": {
-            "meaning": "原上下文已恢复；原 MoE 流程继续",
-            "sample": "恢复original_comm，正常路径继续Finalize，a的逻辑结果不变"
+            "meaning": "完成 Finalize 的 routed_out",
+            "sample": "原实例 Finalize 返回 a 的输出 [1,H]；逻辑结果不变"
           }
         }
       },
       "evidence": {
         "repo": "vllm-project/vllm-ascend",
         "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
-        "file": "vllm_ascend/distributed/expert_transfer/expert_offload_method.py",
-        "symbol": "ExpertOffloadMoEMethod.apply",
-        "start": 61,
-        "end": 62,
-        "line": 61,
-        "code": "        finally:\n            _EXTRA_CTX.moe_comm_method = original_comm",
-        "sourceKey": "25b32e32e76f4899e9742528",
-        "hash": "1214c463f3f3d6133a41bab24c61ec7341f1a52702b1ba07081c008fc1aa40b5",
-        "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/expert_transfer/expert_offload_method.py#L61-L62"
+        "file": "vllm_ascend/ops/fused_moe/moe_comm_method.py",
+        "symbol": "MoECommMethod.finalize",
+        "start": 122,
+        "end": 129,
+        "line": 122,
+        "code": "    def finalize(\n        self,\n        hidden_states: torch.Tensor,\n        reduce_results: bool,\n        padded_hidden_states_shape: torch.Size | None = None,\n    ) -> torch.Tensor:\n        hidden_states = self.prepare_finalize.finalize(hidden_states, reduce_results, padded_hidden_states_shape)\n        return hidden_states",
+        "sourceKey": "17d4b1243e9426fc301ab175",
+        "hash": "ec95410da2a7e3f9a3c7d2abdd450d2bc20e16a5454502e9873a24caddac8d3c",
+        "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/ops/fused_moe/moe_comm_method.py#L122-L129"
       },
       "sources": [
         {
           "repo": "vllm-project/vllm-ascend",
           "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
-          "file": "vllm_ascend/distributed/expert_transfer/expert_offload_method.py",
-          "symbol": "ExpertOffloadMoEMethod.apply",
-          "start": 61,
-          "end": 62,
-          "line": 61,
-          "code": "        finally:\n            _EXTRA_CTX.moe_comm_method = original_comm",
-          "sourceKey": "25b32e32e76f4899e9742528",
-          "hash": "1214c463f3f3d6133a41bab24c61ec7341f1a52702b1ba07081c008fc1aa40b5",
-          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/expert_transfer/expert_offload_method.py#L61-L62"
+          "file": "vllm_ascend/ops/fused_moe/moe_comm_method.py",
+          "symbol": "MoECommMethod.finalize",
+          "start": 122,
+          "end": 129,
+          "line": 122,
+          "code": "    def finalize(\n        self,\n        hidden_states: torch.Tensor,\n        reduce_results: bool,\n        padded_hidden_states_shape: torch.Size | None = None,\n    ) -> torch.Tensor:\n        hidden_states = self.prepare_finalize.finalize(hidden_states, reduce_results, padded_hidden_states_shape)\n        return hidden_states",
+          "sourceKey": "17d4b1243e9426fc301ab175",
+          "hash": "ec95410da2a7e3f9a3c7d2abdd450d2bc20e16a5454502e9873a24caddac8d3c",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/ops/fused_moe/moe_comm_method.py#L122-L129"
         }
       ]
     },
@@ -12760,7 +12785,7 @@
       "parent": "overview",
       "notes": [
         "此为单 worker / EP1 对照：当前快照明确拒绝 EP、EPLB 和 SP 等组合，不插入 EP4 主线。",
-        "与同一个 MoE 的接点是量化 apply：Top-K → Offload 包装准备权重 → 原 scheme.apply → finally 恢复 → 原 Finalize。"
+        "接续顺序：Offload 包装准备权重 → super().apply 进入父类适配器 → 具体 scheme.apply → 返回包装并 finally 恢复 → 原 Finalize。"
       ],
       "connectors": [
         {
@@ -47509,13 +47534,13 @@
               "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
               "file": "vllm_ascend/quantization/method_adapters.py",
               "symbol": "AscendFusedMoEMethod.apply",
-              "start": 334,
-              "end": 342,
-              "line": 334,
-              "code": "        return self.quant_method.apply(\n            layer=layer,\n            x=x,\n            topk_weights=topk_weights,\n            topk_ids=topk_ids,\n            shared_experts=shared_experts,\n            shared_experts_input=shared_experts_input,\n        )\n",
+              "start": 325,
+              "end": 333,
+              "line": 325,
+              "code": "    def apply(\n        self,\n        layer: torch.nn.Module,\n        x: torch.Tensor,\n        topk_weights: torch.Tensor,\n        topk_ids: torch.Tensor,\n        shared_experts=None,\n        shared_experts_input: torch.Tensor | None = None,\n    ) -> torch.Tensor:",
               "sourceKey": "883adcfea6dff33ebfd8e1f5",
-              "hash": "20f834bced25f88777327fa18b0edf71f5284f2e8a1a617fb93792d5675ebb49",
-              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/quantization/method_adapters.py#L334-L342"
+              "hash": "4d649a57954bd14824b32feae4d158b46fad9e2f3e5a166204715a02ace04463",
+              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/quantization/method_adapters.py#L325-L333"
             }
           ],
           "terminal": {
@@ -47856,13 +47881,13 @@
     {
       "id": "offload-exec-restore",
       "title": "原量化返回 → 恢复上下文与输出",
-      "description": "沿关键调用位置阅读；返回、动态分发和数据依赖使用不同关系标识。",
+      "description": "接续上一模块的具体量化执行：返回父类 → Offload finally 恢复 original_comm → 正常返回 RoutedExperts → 进入原通信实例的 Finalize。异常同样执行 finally，但不会继续 Finalize。",
       "scope": "固定 MRv2 快照的 Offload 独立配置：950，单 worker，TP/DP/PP/PCP/DCP=1，不启用 EP/EPLB/SP；使用支持的 W4A8-MXFP 或 W8A8-MXFP，普通 eager、无共享基础示例。保持同一逻辑 E8/Top2 和 a～d，但不沿用 EP4 进程归属。",
       "boundary": {
         "from": "offload-exec",
         "to": "offload-restore",
-        "input": "原 scheme 专家执行结果",
-        "output": "原 MoE 通信实例恢复；继续本层 Finalize"
+        "input": "具体量化方案经 AscendFusedMoEMethod.apply 返回的专家结果",
+        "output": "原 MoE 通信实例已恢复；进入本层 Finalize"
       },
       "nodes": [
         {
@@ -47881,7 +47906,7 @@
             "hash": "ee65f56fe4802c9d933e903e8dbceed2f1f14a691594a59a499cbd529e784206",
             "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/quantization/method_adapters.py#L324-L329"
           },
-          "purpose": "量化 scheme 的实际计算返回同一包装栈。",
+          "purpose": "具体量化方案返回后，沿 super().apply 返回 Offload 包装。",
           "type": "function",
           "sources": [
             {
@@ -47949,7 +47974,7 @@
             "hash": "dc216ef711c0a60588c52596908c006303cf853b00c60202151be500421eec8b",
             "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/ops/fused_moe/routed_experts.py#L591-L596"
           },
-          "purpose": "本配置没有 EPLB state，继续原本的 Finalize。",
+          "purpose": "Offload 包装正常返回后，使用恢复的原通信实例做 Finalize。",
           "type": "function",
           "sources": [
             {
@@ -47991,13 +48016,13 @@
               "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
               "file": "vllm_ascend/ops/fused_moe/moe_comm_method.py",
               "symbol": "MoECommMethod.finalize",
-              "start": 128,
-              "end": 130,
-              "line": 128,
-              "code": "        hidden_states = self.prepare_finalize.finalize(hidden_states, reduce_results, padded_hidden_states_shape)\n        return hidden_states\n",
+              "start": 122,
+              "end": 127,
+              "line": 122,
+              "code": "    def finalize(\n        self,\n        hidden_states: torch.Tensor,\n        reduce_results: bool,\n        padded_hidden_states_shape: torch.Size | None = None,\n    ) -> torch.Tensor:",
               "sourceKey": "17d4b1243e9426fc301ab175",
-              "hash": "00cd4217f1f40f26276d08c3828c021d195a87c00688853a9cb852cfcfa0fcd1",
-              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/ops/fused_moe/moe_comm_method.py#L128-L130"
+              "hash": "8b8abca591f7808f60762604fa8adae4a17c2f9f63ab3a4943e0bd6a72712c3e",
+              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/ops/fused_moe/moe_comm_method.py#L122-L127"
             }
           ],
           "terminal": {
@@ -48026,22 +48051,43 @@
               "file": "vllm_ascend/quantization/method_adapters.py",
               "symbol": "AscendFusedMoEMethod.apply",
               "start": 334,
-              "end": 342,
+              "end": 341,
               "line": 334,
-              "code": "        return self.quant_method.apply(\n            layer=layer,\n            x=x,\n            topk_weights=topk_weights,\n            topk_ids=topk_ids,\n            shared_experts=shared_experts,\n            shared_experts_input=shared_experts_input,\n        )\n",
+              "code": "        return self.quant_method.apply(\n            layer=layer,\n            x=x,\n            topk_weights=topk_weights,\n            topk_ids=topk_ids,\n            shared_experts=shared_experts,\n            shared_experts_input=shared_experts_input,\n        )",
               "sourceKey": "883adcfea6dff33ebfd8e1f5",
-              "hash": "20f834bced25f88777327fa18b0edf71f5284f2e8a1a617fb93792d5675ebb49",
-              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/quantization/method_adapters.py#L334-L342"
+              "hash": "fad734767d399d652c2fb604c09477d13b821009b67a1644ca7c7f1742c28ec8",
+              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/quantization/method_adapters.py#L334-L341"
+            },
+            {
+              "repo": "vllm-project/vllm-ascend",
+              "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+              "file": "vllm_ascend/distributed/expert_transfer/expert_offload_method.py",
+              "symbol": "ExpertOffloadMoEMethod.apply",
+              "start": 53,
+              "end": 60,
+              "line": 53,
+              "code": "            return super().apply(\n                layer=execution_layer,\n                x=x,\n                topk_weights=topk_weights,\n                topk_ids=physical_topk_ids,\n                shared_experts=shared_experts,\n                shared_experts_input=shared_experts_input,\n            )",
+              "sourceKey": "25b32e32e76f4899e9742528",
+              "hash": "78589c23aa878ee0e15c76aed59632f5a125c1f9b7d3b7bbf8782e44c759645b",
+              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/expert_transfer/expert_offload_method.py#L53-L60"
             }
           ],
           "reading": {
             "summary": "当前步骤通过以下固定源码推进到下一步骤，关系类型区分调用、分发和返回。",
             "steps": [
               {
-                "title": "委派返回位置",
+                "title": "具体量化方案的返回位置",
                 "role": "result",
                 "note": "此处给出当前步骤进入下一步骤或沿栈返回的固定源码依据。",
+                "display": "link",
                 "sourceIndex": 0
+              },
+              {
+                "title": "回到 Offload 包装的调用位置",
+                "role": "resume",
+                "note": "此处给出当前步骤进入下一步骤或沿栈返回的固定源码依据。",
+                "display": "link",
+                "sourceIndex": 1
               }
             ]
           }
@@ -48096,6 +48142,19 @@
               "sourceKey": "22c7ffcd87ee3a28b9d5d09c",
               "hash": "b2d7101ca68981c4f7153c7c0bd05535975c99cf5057a15dbfea9a4992fc83e1",
               "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/ops/fused_moe/routed_experts.py#L695-L699"
+            },
+            {
+              "repo": "vllm-project/vllm-ascend",
+              "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+              "file": "vllm_ascend/ops/fused_moe/routed_experts.py",
+              "symbol": "AscendRoutedExperts.forward_impl",
+              "start": 640,
+              "end": 647,
+              "line": 640,
+              "code": "            fused_experts_results: FusedExpertsResult = self.quant_method.apply(\n                layer=self,\n                x=hidden_states,\n                topk_weights=topk_weights,\n                topk_ids=topk_ids,\n                shared_experts=None,\n                shared_experts_input=None,\n            )",
+              "sourceKey": "22c7ffcd87ee3a28b9d5d09c",
+              "hash": "83b8d347c43d375ca0fba52aba279e715a5952f0acaa9916ebeb824759134055",
+              "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/ops/fused_moe/routed_experts.py#L640-L647"
             }
           ],
           "reading": {
@@ -48106,6 +48165,13 @@
                 "role": "callsite",
                 "note": "此处给出当前步骤进入下一步骤或沿栈返回的固定源码依据。",
                 "sourceIndex": 0
+              },
+              {
+                "title": "包装返回至此调用者",
+                "role": "resume",
+                "note": "此处给出当前步骤进入下一步骤或沿栈返回的固定源码依据。",
+                "display": "link",
+                "sourceIndex": 1
               }
             ]
           }

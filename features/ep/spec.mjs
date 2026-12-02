@@ -32,7 +32,7 @@ n('async','上游异步搬运 worker','vllm','vllm/distributed/eplb/async_worker
 n('lookup','刷新物理专家 lookup','ascend','vllm_ascend/distributed/eplb/eplb_state.py','    def refresh_expert_replica_routing_table(', 'AscendEplbLayerState.refresh_expert_replica_routing_table','依据已提交 placement 原位更新稳定设备表，保持图捕获与长期引用有效。','已提交物理布局','逻辑到物理路由表','更新映射必须晚于对应权重就绪，随后才能确认接收缓冲可复用。'),
 n('offload-check','Offload 支持边界','ascend','vllm_ascend/distributed/expert_transfer/expert_offload_config.py','def validate_expert_offload_config(', 'validate_expert_offload_config','本快照要求 950、单 worker，拒绝 EP/EPLB 等不支持组合，不能叠加到当前 EP 配置。','模型、硬件、并行配置','通过校验或明确报错'),
 n('residency','准备驻留专家','ascend','vllm_ascend/distributed/expert_transfer/expert_offload_manager.py','    def prepare(self, layer, topk_ids):', 'LayerOffloadBinding.prepare','Decode 工作集可容纳时命中保留、缺失加载；Prefill/超容量使用一层全专家池。','本批 Top-K 专家集合','执行权重视图与槽位 ID','整批专家并集可能大于单 Token Top-K。'),
-n('offload-exec','复用量化专家执行','ascend','vllm_ascend/distributed/expert_transfer/expert_offload_method.py','    def apply(', 'ExpertOffloadMoEMethod.apply','临时切换执行权重视图与通信对象，使用原生量化计算，finally 恢复上下文。','已驻留权重、物理槽位 ID','保持逻辑路由语义的输出')
+n('offload-exec','复用量化专家执行','ascend','vllm_ascend/quantization/method_adapters.py','    def apply(', 'AscendFusedMoEMethod.apply','Offload 包装通过 super().apply 进入此父类适配器，再由 self.quant_method.apply 委派具体 MXFP 量化方案。返回后沿下一圆点恢复通信上下文。','准备好的执行权重视图、槽位 ID、Token 与路由系数','具体量化方案返回的专家结果')
 ];
 nodes.push(
 n('groups','建立 EP 通信组','vllm','vllm/distributed/parallel_state.py','    global _EP','initialize_model_parallel','固定 PP 坐标，将 DP、PCP、TP 维组合成该阶段的 EP 组。组存在不代表专家切分开关已经生效。','进程拓扑、并行配置','组成员与组内 EP rank'),
@@ -138,8 +138,9 @@ get('commit').title='前台提交 · 当前快照接口不匹配';get('commit').
 get('commit').additional=[{repo:'vllm',file:'vllm/distributed/eplb/eplb_state.py',symbol:'EplbModelState._move_to_workspace',scope:'EplbModelState._move_to_workspace',within:'EplbModelState',anchor:'def _move_to_workspace(',lines:26,before:0}];
 nodes.push(n('offload-attach','部署挂载 Offload 包装','ascend','vllm_ascend/distributed/expert_transfer/expert_offload_utils.py','def expert_offload_weights(','expert_offload_weights','专家构造期间在主机分配参数；离开上下文后挂载 Offload 执行包装与逐层 Binding。加载完成后管理器再关联各层和全层池。','原生量化方法、配置与专家层','包装后的 quant_method、LayerOffloadBinding'));
 Object.assign(get('offload-attach'),{scope:'expert_offload_weights',lines:23,before:0});
-nodes.push(n('offload-restore','恢复原上下文 · 回到 MoE','ascend','vllm_ascend/distributed/expert_transfer/expert_offload_method.py','finally:','ExpertOffloadMoEMethod.apply','原量化执行结束后 finally 恢复原 MoE 通信实例；正常路径继续 RoutedExperts 的 Finalize，再返回 Runner。','专家执行结果、保存的原通信实例','原上下文已恢复；原 MoE 流程继续'));
-Object.assign(get('offload-restore'),{scope:'ExpertOffloadMoEMethod.apply',within:'ExpertOffloadMoEMethod',lines:2,before:0});
+Object.assign(get('offload-exec'),{scope:'AscendFusedMoEMethod.apply',within:'AscendFusedMoEMethod',lines:17,before:0});
+nodes.push(n('offload-restore','恢复后完成 MoE 输出','ascend',a+'moe_comm_method.py','def finalize(','MoECommMethod.finalize','前一圆点已执行 Offload 的 finally 并恢复原通信实例；正常返回后，本模块使用原实例配对的 finalize 完成输出布局处理，再返回路由专家流程。','专家输出、已恢复的原通信实例与输出布局参数','完成 Finalize 的 routed_out'));
+Object.assign(get('offload-restore'),{scope:'MoECommMethod.finalize',within:'MoECommMethod',lines:8,before:0});
 
 manifest.audit.conclusion+=' 本次补链确认：本站上游提交入口是 EplbModelState 方法，Ascend patch 读取模块级函数；EPLB 图用接口对照标记此处，不能当作已验证连通的调用。';
 

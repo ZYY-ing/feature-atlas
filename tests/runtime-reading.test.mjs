@@ -129,6 +129,13 @@ test('Offload has a real construction binding and distinct resident and full-poo
  const execute=graph('offload-residency-exec');assert.ok(execute.nodes.some(n=>n.definition.symbol==='FullExpertPool.load_layer'));assert.ok(execute.nodes.some(n=>n.definition.symbol==='AscendFusedMoEMethod.apply'));
  assert.ok(execute.nodes.every(n=>n.definition.symbol!=='AscendUnquantizedFusedMoEMethod.apply'));
  const restore=graph('offload-exec-restore');assert.ok(restore.edges.some(e=>e.sources.some(s=>s.code.includes('_EXTRA_CTX.moe_comm_method = original_comm'))));
+ const execution=a.nodes.find(n=>n.id==='offload-exec'),finalize=a.nodes.find(n=>n.id==='offload-restore');
+ const executionEntry=execute.nodes.find(n=>n.terminal);
+ assert.equal(executionEntry.definition.symbol,execution.symbol);assert.equal(restore.nodes[0].definition.symbol,execution.symbol);
+ assert.match(execution.evidence.code,/return self\.quant_method\.apply\(/);assert.ok(!executionEntry.sources.some(s=>s.code.includes('return self.quant_method.apply(')));
+ assert.equal(restore.nodes.at(-1).definition.symbol,finalize.symbol);assert.equal(finalize.symbol,'MoECommMethod.finalize');
+ assert.match(finalize.evidence.code,/self\.prepare_finalize\.finalize\(/);
+ const cleanup=restore.nodes.findIndex(n=>n.definition.symbol==='ExpertOffloadMoEMethod.apply'),caller=restore.nodes.findIndex(n=>n.definition.symbol==='AscendRoutedExperts.forward_impl');assert.ok(cleanup>0&&caller>cleanup&&caller<restore.nodes.length-1);
 });
 test('each feature relation map locates its MoE hook without claiming a serial all-feature run',()=>{
  for(const id of ['eplb','offload']){assert.ok(scene(id).integration.stages.length>=4);assert.ok(scene(id).integration.caption);}
