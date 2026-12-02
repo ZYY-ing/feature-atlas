@@ -38,6 +38,8 @@ MoE 前向、路由主线、Router 与四个通信后端均有模块间调用圆
 
 数据为人工核验的核心流程及自动提取的代码证据，不是自动生成的全量调用图。未执行 NPU 推理。每个源码节点记录 SHA、文件、符号、原始行号和片段哈希；源码阅读快照不代表安装兼容组合。
 
+EPLB 提交接口已核对：本站仍使用 vLLM `6ed3615` / Ascend `b54afa6`，前者的 `EplbModelState._move_to_workspace` 类方法与插件读取的模块级函数不匹配。Ascend 此版本的[官方验证文件](https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/.github/vllm-main-verified.commit)指定 vLLM `c410543d9ffff03f5f6c4a8c0ae1d3ad082c4a15`，该版本的[模块级提交入口及参数](https://github.com/vllm-project/vllm/blob/c410543d9ffff03f5f6c4a8c0ae1d3ad082c4a15/vllm/distributed/eplb/eplb_state.py#L1533-L1559)可与补丁对应。这是此接口的静态核对；本站未切换源码，也未做 NPU 联调。模块原理页和相邻圆点均注明此差异。
+
 本次已对照课程与用户提供的 Notebook 修订流程，详见 [MRv2 逐项核查](docs/mrv2-audit.md)。另见 [新增特性与数据约定](docs/adding-features.md)、[源码片段版权说明](THIRD_PARTY_NOTICES.md)。界面交互参考 [Model Atlas](https://xuchi-0808.github.io/model-atlas/#/hunyuan-hy4)，代码独立实现。
 
 布局标记指出 SP 的模型分片、尺寸上下文和 Prepare / Finalize；MRv2 EPLB 在模型前设采样资格、Router 读已提交表、专家后记录，重排与安全提交跨批次进行。Offload 仍是单 worker / EP1 的替代配置。层级与接入点均由特性数据驱动；改变页面分组不改变仓库 / SHA / 文件 / 行号笔记锚点。

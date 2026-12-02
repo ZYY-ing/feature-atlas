@@ -86,10 +86,10 @@ const transferCommit=P('eplb-transfer-commit','后台结果就绪 → 前台提�
  K(worker,'同步后发布 pending_result，等待前台消费确认。',[S(C(worker,'model_state.pending_result = _AscendAsyncLayerResult(',11,0,{occurrence:'last'}),'发布就绪结果并等待','result')],{kind:'flow',label:'后续前台轮询（非直调）'}),
  K(upStep,'后续 step 在各 rank 均就绪时调用模型状态方法。',[S(C(upStep,'if eplb_model_state.rebalanced and self._all_ranks_result_ready(',4,0))]),
  K(commit,'当前上游实际是 EplbModelState 的方法。',[S(C(commit,'move_from_buffer(',12,0),'安装权重并提交映射','implementation'),L(C(commit,'result.consumed_event.record()',1,2),'确认消费','result')],{kind:'compatibility',label:'接口对照：不是调用'}),
- K(A(patchFile,'_patch_async_move_to_workspace'),'Ascend 补丁读取模块级函数；该固定上游没有同名模块级入口。',[S(C(A(patchFile,'_patch_async_move_to_workspace'),'original_move = _eplb_state._move_to_workspace',3,0),'预期挂点与本站上游不同','result')],{type:'compatibility',title:'快照接口差异：提交挂点'})
- ],{description:'橙色线只比较两份源码接口。当前配对不能证明 Ascend 提交包装已安装，不能画成上游方法直接进入插件包装的调用。'});
+ K(A(patchFile,'_patch_async_move_to_workspace'),'Ascend b54afa6 读取模块级函数，本站 vLLM 6ed3615 仅有类方法；官方验证配对 c410543 的模块级入口可匹配。',[S(C(A(patchFile,'_patch_async_move_to_workspace'),'original_move = _eplb_state._move_to_workspace',3,0),'预期挂点与本站上游不同','result')],{type:'compatibility',title:'已核对：当前快照提交入口不匹配'})
+ ],{description:'本站保留 vLLM 6ed3615 / Ascend b54afa6，橙线为接口差异。Ascend 的官方验证文件指定 vLLM c410543，其模块级提交入口名称与参数可匹配；依据见“前台提交”模块原理页。'});
 const commitLookup=P('eplb-commit-lookup','Ascend 提交包装设计 → 刷新当前副本表','commit','lookup','Ascend 预期提交包装内已安装的权重 / 映射','路由表原位刷新，然后才放行接收区复用',[
- K(A(patchFile,'_patch_async_move_to_workspace'),'本图展开插件包装自身的实现；挂点不匹配仍未被修复。',[L(C(A(patchFile,'_patch_async_move_to_workspace'),'_eplb_state._move_to_workspace =',1,0),'插件预期注册位置','binding')],{type:'compatibility',title:'仅展开插件设计：未证明挂接',kind:'compatibility',label:'预期包装关系（非运行调用）'}),
+ K(A(patchFile,'_patch_async_move_to_workspace'),'本图展开插件设计；c410543 具备对应入口，本站 6ed3615 不匹配，保持原快照。',[L(C(A(patchFile,'_patch_async_move_to_workspace'),'_eplb_state._move_to_workspace =',1,0),'插件预期注册位置','binding')],{type:'compatibility',title:'仅展开插件设计：当前配对未挂接',kind:'compatibility',label:'预期包装关系（非运行调用）'}),
  K(commitPatch,'安装权重后调用刷新；消费确认被延后。',[S(C(commitPatch,'refresh_model_routing_tables(model_state, layer_idx)',1,1)),L(C(commitPatch,'deferred_event.flush()',1,1),'刷新完成后才确认消费','resume')]),
  K(refresh,'只刷新已提交层的状态。',[S(C(refresh,'layer_state.refresh_expert_replica_routing_table()',1,2))]),
  end(table,'self.expert_replica_routing_table.copy_(',4)

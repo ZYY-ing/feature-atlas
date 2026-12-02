@@ -139,8 +139,15 @@ sceneLessons.sp.why='SP 在模型到 MoE 的边界改变 Token 所有权；同�
 lessons.control.why='模型调用前，Ascend 控制器根据阶段和时间窗设置本步采样资格；所有 MoE 层复用本批来源信息。记录发生在各层专家执行后，规划和提交属于后续阶段。';
 lessons.control.steps=['读取已初始化 state 与本批阶段。','准备需要的来源有效信息和 should_record。','返回模型前准备，层内 Router 使用当前已提交表。'];
 lessons.control.read=['入口圆点从 GPUModelRunner.execute_model 中的 self.eplb.prepare_forward 调到 Ascend 控制器。','构造 state 的 prepare_load 放在模块补充源码；下一圆点继续到层内 Router。'];
-lessons.commit.why='这里核对前台提交的真实挂点。本站上游是 EplbModelState._move_to_workspace 方法；Ascend patch 试图包装模块级 _eplb_state._move_to_workspace。这对固定 SHA 的入口不匹配，不能声称插件刷新包装已被挂接。插件内部的预期次序仍应是权重 / 映射安装、刷新当前表、最后确认消费。';
-lessons.commit.trap='橙虚线只对照接口。保持原快照、不修改框架实现；不能用这一设计顺序冒充该组合已经可运行。';
+lessons.commit.why='已核对：本站 vLLM 6ed3615 将提交入口放在 EplbModelState 类中；Ascend b54afa6 补丁读取模块级同名函数，位置不同，当前快照不能接上这层包装。官方验证配对的 vLLM c410543 保留模块级入口，名称与参数可对应。';
+lessons.commit.relatedFeatures=[
+ {type:'table',caption:'提交接口版本对照 · Ascend 固定为 b54afa6',headers:['vLLM 版本','提交入口','与补丁匹配？'],rows:[['本站 6ed3615','EplbModelState._move_to_workspace(self, ep_rank) · L293','不匹配：类方法 ≠ 模块级函数'],['官方验证配对 c410543','_move_to_workspace(model_state, ep_rank) · L1533','此入口名称与参数匹配']]},
+ {type:'links',caption:'核对依据（固定版本）',items:[
+  {label:'Ascend b54afa6：官方验证的 vLLM 提交号',url:'https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/.github/vllm-main-verified.commit'},
+  {label:'vLLM c410543：模块级提交入口 · L1533',url:'https://github.com/vllm-project/vllm/blob/c410543d9ffff03f5f6c4a8c0ae1d3ad082c4a15/vllm/distributed/eplb/eplb_state.py#L1533-L1559'}
+ ]}
+];
+lessons.commit.trap='本站保留原源码版本与行号；橙虚线表示接口差异。下方刷新顺序讲解插件设计，不表示当前配对已挂接成功；版本对照仅确认此提交接口，未做 NPU 联调。';
 sceneLessons.eplb.trap=lessons.commit.trap;
 lessons['offload-attach']=L('Offload 在专家对象构造时挂载执行包装，加载完成后再关联管理器。这样前向的 quant_method.apply 才能进入 Offload，而不是每次临时重新构造整层。',['上下文使原生参数在主机上创建。','离开构造上下文后挂载 ExpertOffloadMoEMethod 与 LayerOffloadBinding。','加载后完成驻留存储初始化，再给各层接上统一管理器和全层池。'],'原 quant_method → Offload wrapper(native scheme) + LayerOffloadBinding','单 worker 仍有E0～E7；仅设备驻留工作集受容量约束。',['当前源码看 expert_offload_weights。','下一个圆点区分部署加载与各批次阶段标记。'],'配置检查不是每层都调用；图中的生命周期边不冒充函数直调。');
 lessons['offload-restore']=L('Offload 只在原量化执行期间临时替换通信实例。finally 恢复后，正常路径回到原 routed forward 的 Finalize，避免下一层误用本次执行视图。',['原 scheme 结束返回 Offload 包装。','finally 恢复 original_comm，异常离开也会执行。','正常返回继续 RoutedExperts Finalize 和 Runner 输出处理。'],'save(comm) → prepare / native apply → finally restore(comm) → Finalize','a 的贡献仍是0.7F₁(a)+0.3F₅(a)；槽位选择不改变逻辑专家身份。',['圆点看 super.apply、finally 和 routed Finalize。'],'这里不调用 EPLB step；Offload 对照配置没有 EP/EPLB/SP。');

@@ -7301,12 +7301,12 @@
     },
     {
       "id": "commit",
-      "title": "前台提交 · 快照接口需核对",
+      "title": "前台提交 · 当前快照接口不匹配",
       "repo": "ascend",
       "file": "vllm_ascend/patch/platform/patch_eplb.py",
       "anchor": "    def _move_to_workspace(*args, **kwargs):",
       "symbol": "_wrap_move_to_workspace._move_to_workspace",
-      "summary": "Ascend 包装预期在安装权重后刷新路由表、再确认消费；本站上游的提交入口位于 EplbModelState 方法，插件读取的是模块级函数，两者挂点不匹配，不能声称已连通。",
+      "summary": "已核对：本站 vLLM 6ed3615 的类方法与 Ascend b54afa6 读取的模块级入口不匹配。该插件官方验证配对的 vLLM c410543 具有匹配的模块级入口；本站保留原快照，版本依据见原理页。",
       "input": "后台就绪结果",
       "output": "新布局生效与消费确认",
       "note": "",
@@ -7324,7 +7324,7 @@
         }
       ],
       "lesson": {
-        "why": "这里核对前台提交的真实挂点。本站上游是 EplbModelState._move_to_workspace 方法；Ascend patch 试图包装模块级 _eplb_state._move_to_workspace。这对固定 SHA 的入口不匹配，不能声称插件刷新包装已被挂接。插件内部的预期次序仍应是权重 / 映射安装、刷新当前表、最后确认消费。",
+        "why": "已核对：本站 vLLM 6ed3615 将提交入口放在 EplbModelState 类中；Ascend b54afa6 补丁读取模块级同名函数，位置不同，当前快照不能接上这层包装。官方验证配对的 vLLM c410543 保留模块级入口，名称与参数可对应。",
         "steps": [
           "就绪结果进入前台的 workspace move。",
           "安装变化层权重与映射，刷新模型设备路由表。",
@@ -7336,7 +7336,44 @@
           "看 pending_result.consumed_event 被包装。",
           "再看 refresh_model_routing_tables 与 最后 deferred_event.flush 的顺序。"
         ],
-        "trap": "橙虚线只对照接口。保持原快照、不修改框架实现；不能用这一设计顺序冒充该组合已经可运行。",
+        "trap": "本站保留原源码版本与行号；橙虚线表示接口差异。下方刷新顺序讲解插件设计，不表示当前配对已挂接成功；版本对照仅确认此提交接口，未做 NPU 联调。",
+        "relatedFeatures": [
+          {
+            "type": "table",
+            "caption": "提交接口版本对照 · Ascend 固定为 b54afa6",
+            "headers": [
+              "vLLM 版本",
+              "提交入口",
+              "与补丁匹配？"
+            ],
+            "rows": [
+              [
+                "本站 6ed3615",
+                "EplbModelState._move_to_workspace(self, ep_rank) · L293",
+                "不匹配：类方法 ≠ 模块级函数"
+              ],
+              [
+                "官方验证配对 c410543",
+                "_move_to_workspace(model_state, ep_rank) · L1533",
+                "此入口名称与参数匹配"
+              ]
+            ]
+          },
+          {
+            "type": "links",
+            "caption": "核对依据（固定版本）",
+            "items": [
+              {
+                "label": "Ascend b54afa6：官方验证的 vLLM 提交号",
+                "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/.github/vllm-main-verified.commit"
+              },
+              {
+                "label": "vLLM c410543：模块级提交入口 · L1533",
+                "url": "https://github.com/vllm-project/vllm/blob/c410543d9ffff03f5f6c4a8c0ae1d3ad082c4a15/vllm/distributed/eplb/eplb_state.py#L1533-L1559"
+              }
+            ]
+          }
+        ],
         "exampleDetails": [
           {
             "type": "flow",
@@ -12339,7 +12376,7 @@
       "parent": "overview",
       "notes": [
         "控制 / 数据关系图跨批次、前台线程、后台线程与 CPU 规划子进程，不是每个 MoE 层顺序跑完全部框。",
-        "固定快照存在提交挂点不匹配：上游是 EplbModelState 方法，插件读取模块级函数。橙虚线为接口核对，不能当作已接通的运行调用。"
+        "已核对：本站 vLLM 6ed3615 / Ascend b54afa6 的提交入口不匹配；该插件官方验证配对的 vLLM c410543 具有对应入口。本站保持原快照，橙线不是运行调用。"
       ],
       "connectors": [
         {
@@ -12424,8 +12461,8 @@
         ],
         "commit": [
           {
-            "label": "实际接口差异 · 非已验证调用",
-            "text": "不改快照；展开圆点对照两侧真实挂点。"
+            "label": "已核对 · 当前版本不匹配",
+            "text": "原理页列出匹配版本 c410543 与官方依据。"
           }
         ]
       },
@@ -12470,7 +12507,7 @@
           "再读 policy / transfer / commit，区分规划、搬运与生效。",
           "最后看 lookup → mapping，回到下一次前向。"
         ],
-        "trap": "橙虚线只对照接口。保持原快照、不修改框架实现；不能用这一设计顺序冒充该组合已经可运行。",
+        "trap": "本站保留原源码版本与行号；橙虚线表示接口差异。下方刷新顺序讲解插件设计，不表示当前配对已挂接成功；版本对照仅确认此提交接口，未做 NPU 联调。",
         "relatedFeatures": [
           {
             "type": "table",
@@ -45209,7 +45246,7 @@
     {
       "id": "eplb-transfer-commit",
       "title": "后台结果就绪 → 前台提交接口核对",
-      "description": "橙色线只比较两份源码接口。当前配对不能证明 Ascend 提交包装已安装，不能画成上游方法直接进入插件包装的调用。",
+      "description": "本站保留 vLLM 6ed3615 / Ascend b54afa6，橙线为接口差异。Ascend 的官方验证文件指定 vLLM c410543，其模块级提交入口名称与参数可匹配；依据见“前台提交”模块原理页。",
       "scope": "MRv2 EPLB，沿用 stage 0 EP4、逻辑 E8 + 冗余4的扩展。重点走 STAIR 异步自定义统计路径；default / 同步仅给分支入口。注意固定两份 SHA 的提交挂点不匹配：Ascend patch 读取模块级 _eplb_state._move_to_workspace，而本站上游将它定义为 EplbModelState 方法。橙色接口对照不是调用，不能据本图声称两份快照可直接组合运行。",
       "boundary": {
         "from": "transfer",
@@ -45370,7 +45407,7 @@
             "hash": "dc7384e7a9fb5e158a17f573fb194081639566bccdf50270462533b416366cac",
             "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/patch/platform/patch_eplb.py#L892-L897"
           },
-          "purpose": "Ascend 补丁读取模块级函数；该固定上游没有同名模块级入口。",
+          "purpose": "Ascend b54afa6 读取模块级函数，本站 vLLM 6ed3615 仅有类方法；官方验证配对 c410543 的模块级入口可匹配。",
           "type": "compatibility",
           "sources": [
             {
@@ -45387,7 +45424,7 @@
               "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/patch/platform/patch_eplb.py#L894-L896"
             }
           ],
-          "title": "快照接口差异：提交挂点",
+          "title": "已核对：当前快照提交入口不匹配",
           "terminal": {
             "description": "本段到此模块结束；继续主图下一个圆点。",
             "steps": [
@@ -45580,7 +45617,7 @@
             "hash": "dc7384e7a9fb5e158a17f573fb194081639566bccdf50270462533b416366cac",
             "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/patch/platform/patch_eplb.py#L892-L897"
           },
-          "purpose": "本图展开插件包装自身的实现；挂点不匹配仍未被修复。",
+          "purpose": "本图展开插件设计；c410543 具备对应入口，本站 6ed3615 不匹配，保持原快照。",
           "type": "compatibility",
           "sources": [
             {
@@ -45597,7 +45634,7 @@
               "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/patch/platform/patch_eplb.py#L892-L897"
             }
           ],
-          "title": "仅展开插件设计：未证明挂接"
+          "title": "仅展开插件设计：当前配对未挂接"
         },
         {
           "id": "n1",
