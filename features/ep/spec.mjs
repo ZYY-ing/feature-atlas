@@ -31,9 +31,14 @@ n('rebalance','上游布局重排事务','vllm','vllm/distributed/eplb/eplb_stat
 n('async','上游异步搬运 worker','vllm','vllm/distributed/eplb/async_worker.py','def start_async_worker(', 'start_async_worker','异步迁移状态机与主线程提交协作，不意味着权重搬运免费或无需同步。','迁移计划与权重视图','可提交的层结果'),
 n('lookup','刷新物理专家 lookup','ascend','vllm_ascend/distributed/eplb/eplb_state.py','    def refresh_expert_replica_routing_table(', 'AscendEplbLayerState.refresh_expert_replica_routing_table','依据已提交 placement 原位更新稳定设备表，保持图捕获与长期引用有效。','已提交物理布局','逻辑到物理路由表','更新映射必须晚于对应权重就绪，随后才能确认接收缓冲可复用。'),
 n('offload-check','Offload 支持边界','ascend','vllm_ascend/distributed/expert_transfer/expert_offload_config.py','def validate_expert_offload_config(', 'validate_expert_offload_config','本快照要求 950、单 worker，拒绝 EP/EPLB 等不支持组合，不能叠加到当前 EP 配置。','模型、硬件、并行配置','通过校验或明确报错'),
-n('residency','准备驻留专家','ascend','vllm_ascend/distributed/expert_transfer/expert_offload_manager.py','    def prepare(self, layer, topk_ids):', 'LayerOffloadBinding.prepare','Decode 工作集可容纳时命中保留、缺失加载；Prefill/超容量使用一层全专家池。','本批 Top-K 专家集合','执行权重视图与槽位 ID','整批专家并集可能大于单 Token Top-K。'),
+n('residency','准备驻留专家','ascend','vllm_ascend/distributed/expert_transfer/expert_offload_manager.py','    def prepare(self, layer, topk_ids):', 'LayerOffloadBinding.prepare','按阶段与本批专家并集选择驻留槽或全层池，并返回对应权重视图、执行 ID 和通信实例。','本批 Top-K 专家集合、Decode/Prefill 状态','执行权重视图、执行 ID、通信实例','专家权重保存在 CPU；专家计算仍在 NPU。'),
 n('offload-exec','复用量化专家执行','ascend','vllm_ascend/quantization/method_adapters.py','    def apply(', 'AscendFusedMoEMethod.apply','Offload 包装通过 super().apply 进入此父类适配器，再由 self.quant_method.apply 委派具体 MXFP 量化方案。返回后沿下一圆点恢复通信上下文。','准备好的执行权重视图、槽位 ID、Token 与路由系数','具体量化方案返回的专家结果')
 ];
+Object.assign(nodes.find(n=>n.id==='residency'),{sourceDisclosure:true,additional:[
+ {repo:'ascend',file:'vllm_ascend/distributed/expert_transfer/expert_offload_manager.py',symbol:'LayerOffloadBinding.load_resident',scope:'LayerOffloadBinding.load_resident',within:'LayerOffloadBinding',anchor:'def load_resident(',lines:9,before:0},
+ {repo:'ascend',file:'vllm_ascend/distributed/expert_transfer/expert_offload_manager.py',symbol:'FullExpertPool.load_layer',scope:'FullExpertPool.load_layer',within:'FullExpertPool',anchor:'def load_layer(',lines:9,before:0},
+ {repo:'ascend',file:'vllm_ascend/distributed/expert_transfer/expert_weight_transfer.py',symbol:'TorchExpertTransfer.copy_experts',scope:'TorchExpertTransfer.copy_experts',within:'TorchExpertTransfer',anchor:'def copy_experts(',lines:36,before:0}
+]});
 nodes.push(
 n('groups','建立 EP 通信组','vllm','vllm/distributed/parallel_state.py','    global _EP','initialize_model_parallel','固定 PP 坐标，将 DP、PCP、TP 维组合成该阶段的 EP 组。组存在不代表专家切分开关已经生效。','进程拓扑、并行配置','组成员与组内 EP rank'),
 n('registration','Ascend 接入上游接口','ascend','vllm_ascend/utils.py','        "MoERunner": AscendMoERunner,','register_ascend_customop','OOT 注册将上游 MoERunner / RoutedExperts 接口解析为 Ascend 类；工厂 patch 适配 Router 与 EPLB。','上游可插拔接口','Ascend 实现类'),

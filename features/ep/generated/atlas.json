@@ -4503,54 +4503,105 @@
       "file": "vllm_ascend/distributed/expert_transfer/expert_offload_manager.py",
       "anchor": "    def prepare(self, layer, topk_ids):",
       "symbol": "LayerOffloadBinding.prepare",
-      "summary": "Decode 工作集可容纳时命中保留、缺失加载；Prefill/超容量使用一层全专家池。",
-      "input": "本批 Top-K 专家集合",
-      "output": "执行权重视图与槽位 ID",
-      "note": "整批专家并集可能大于单 Token Top-K。",
+      "summary": "按阶段与本批专家并集选择驻留槽或全层池，并返回对应权重视图、执行 ID 和通信实例。",
+      "input": "本批 Top-K 专家集合、Decode/Prefill 状态",
+      "output": "执行权重视图、执行 ID、通信实例",
+      "note": "专家权重保存在 CPU；专家计算仍在 NPU。",
+      "sourceDisclosure": true,
+      "additional": [
+        {
+          "repo": "ascend",
+          "file": "vllm_ascend/distributed/expert_transfer/expert_offload_manager.py",
+          "symbol": "LayerOffloadBinding.load_resident",
+          "scope": "LayerOffloadBinding.load_resident",
+          "within": "LayerOffloadBinding",
+          "anchor": "def load_resident(",
+          "lines": 9,
+          "before": 0
+        },
+        {
+          "repo": "ascend",
+          "file": "vllm_ascend/distributed/expert_transfer/expert_offload_manager.py",
+          "symbol": "FullExpertPool.load_layer",
+          "scope": "FullExpertPool.load_layer",
+          "within": "FullExpertPool",
+          "anchor": "def load_layer(",
+          "lines": 9,
+          "before": 0
+        },
+        {
+          "repo": "ascend",
+          "file": "vllm_ascend/distributed/expert_transfer/expert_weight_transfer.py",
+          "symbol": "TorchExpertTransfer.copy_experts",
+          "scope": "TorchExpertTransfer.copy_experts",
+          "within": "TorchExpertTransfer",
+          "anchor": "def copy_experts(",
+          "lines": 36,
+          "before": 0
+        }
+      ],
       "lesson": {
-        "why": "驻留管理看整批专家并集，而不是单 Token 的 Top-K。它在可复用槽位与整层执行池之间选择，缺失专家从主机加载，命中的权重继续复用。",
+        "why": "prepare 汇总本批 Top-K 专家 ID，先判断执行阶段与工作集大小。Decode 且专家并集能放进驻留槽时，只搬缺失专家并把逻辑 ID 映射到槽位；Prefill 或超过容量时，改用包含整层专家的全层池。两条路径最后都返回权重视图、执行用 ID 和匹配的通信实例。",
         "steps": [
-          "计算本批选中的逻辑专家集合。",
-          "Decode 工作集可容纳：保留命中并装入缺失。",
-          "Prefill / 超容量：使用跨层复用的一层全专家池。"
+          "图捕获时：登记异步更新回调并返回驻留视图。",
+          "普通 Decode：取本批专家并集；容量足够则保留命中、补载缺失。",
+          "Prefill / 超容量：把该层全部专家装进共享全层池。",
+          "根据路径返回执行权重、映射后的 ID 与通信实例。"
         ],
-        "formula": "U = |⋃ₜ TopK(t)|；U ≤ device_slots 时才适合槽位工作集路径",
-        "example": "仍使用 a～d：本批专家并集为 {E1,E2,E4,E5,E7}，U=5。假设常驻槽只有 2 个。",
+        "formula": "U = |⋃ₜ TopK(t)|；Decode 且 U ≤ 驻留槽数 → load_resident；否则 → load_layer",
+        "example": "本例看 Top-2：a 选 E1/E5，b 选 E1/E2，整批并集 U={E1,E2,E5}。假设设备有 2 个驻留槽。",
         "read": [
-          "看 LayerOffloadBinding.prepare 的阶段 / 容量判断。",
-          "继续跟权重装载、视图与 slot ID 的返回。"
+          "源码看 prepare 的三条路径；load_resident 只搬缺失槽位，load_layer 装完整层。",
+          "TorchExpertTransfer.copy_experts 将主机权重字节复制到 NPU 目标权重，复制完成后才更新映射。"
         ],
-        "trap": "本实现不能直接概括为通用 LRU，也不将 Offload 描述为 CPU 执行专家。",
+        "trap": "驻留槽是少量可复用的设备专家权重；全层池是在设备上可复用的一整层专家缓冲。专家仍在 NPU 计算，CPU 负责保存权重并供搬运。",
         "exampleDetails": [
           {
             "type": "table",
-            "caption": "工作集范围与分支",
+            "caption": "prepare 如何选搬运路径",
             "headers": [
-              "范围",
-              "需要专家数",
-              "执行路径"
+              "条件",
+              "执行路径",
+              "搬运"
             ],
             "rows": [
               [
-                "只观察 a 的一次 decode",
-                "E1、E5：2",
-                "可使用驻留槽"
+                "Decode 且并集可容纳驻留槽",
+                "load_resident",
+                "只把缺失专家从CPU拷到NPU，保留已命中的槽位"
               ],
               [
-                "整个 a～d 批次",
-                "并集 5",
-                "超出驻留容量，使用全层池"
-              ],
-              [
-                "prefill",
-                "本层全部 8 个",
-                "使用全层池"
+                "Prefill 或并集超过容量",
+                "load_layer",
+                "把当前层全部8个专家拷到共享全层池"
               ]
             ]
           },
           {
+            "type": "flow",
+            "caption": "以 a、b 跟踪搬运",
+            "steps": [
+              {
+                "title": "先看本批",
+                "text": "U={E1,E2,E5}，两个驻留槽放不下全部三位专家"
+              },
+              {
+                "title": "驻留路径",
+                "text": "已有E1则复用；缺的E2/E5分批装入槽位并更新映射"
+              },
+              {
+                "title": "全层池路径",
+                "text": "从CPU主机权重将E0～E7复制到NPU的整层缓冲"
+              },
+              {
+                "title": "返回执行",
+                "text": "给量化方法对应权重视图和执行ID；专家仍在NPU计算"
+              }
+            ]
+          },
+          {
             "type": "note",
-            "text": "全层池可跨层复用。权重可存主机，专家计算仍在 NPU。"
+            "text": "全层池缓冲可由各层复用，所以使用前会装入当前层；它不代表把整个模型常驻NPU。"
           }
         ],
         "exampleContext": {
@@ -4582,12 +4633,12 @@
         },
         "io": {
           "input": {
-            "meaning": "本批 Top-K 专家集合",
-            "sample": "单 worker 的 a～d；Top-K 并集={E1,E2,E4,E5,E7}，U=5"
+            "meaning": "本批 Top-K 专家集合、Decode/Prefill 状态",
+            "sample": "单 worker、8个逻辑专家；a选E1/E5，b选E1/E2；驻留槽2"
           },
           "output": {
-            "meaning": "执行权重视图与槽位 ID",
-            "sample": "5>驻留槽2，选全层池；若只执行 a，U=2，可使用驻留槽"
+            "meaning": "执行权重视图、执行 ID、通信实例",
+            "sample": "U={E1,E2,E5}=3>2：按槽位顺序载入缺失专家，或将该层8个专家载入全层池；权重从CPU到NPU"
           }
         }
       },
@@ -4617,6 +4668,45 @@
           "sourceKey": "defd041a3a2fb03bb4f8791b",
           "hash": "959a2d9d257a902905ba7288033ca23c5e49c4cb183ec48476dc33a823b9eb2a",
           "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/expert_transfer/expert_offload_manager.py#L166-L197"
+        },
+        {
+          "repo": "vllm-project/vllm-ascend",
+          "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+          "file": "vllm_ascend/distributed/expert_transfer/expert_offload_manager.py",
+          "symbol": "LayerOffloadBinding.load_resident",
+          "start": 209,
+          "end": 217,
+          "line": 209,
+          "code": "    def load_resident(self, slot_to_expert, expert_loads) -> None:\n        \"\"\"Update slots and their map after every weight/scale copy completes.\"\"\"\n        TorchExpertTransfer.copy_experts(self.adapter, self.host_store, self.resident, expert_loads, self.device)\n        self.slot_to_expert = slot_to_expert\n        cast(ExpertMapBuffer, self.mapping).update(slot_to_expert)\n\n    @torch.inference_mode()\n    def update_graph(self, num_topk_ids) -> None:\n        try:",
+          "sourceKey": "defd041a3a2fb03bb4f8791b",
+          "hash": "96491cc839d02b64760e245fd513f4af6563b7d3fd6add582e720194b7a49e3b",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/expert_transfer/expert_offload_manager.py#L209-L217"
+        },
+        {
+          "repo": "vllm-project/vllm-ascend",
+          "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+          "file": "vllm_ascend/distributed/expert_transfer/expert_offload_manager.py",
+          "symbol": "FullExpertPool.load_layer",
+          "start": 280,
+          "end": 288,
+          "line": 280,
+          "code": "    def load_layer(self, binding):\n        TorchExpertTransfer.copy_experts(\n            binding.adapter,\n            binding.host_store,\n            self.tensors,\n            tuple((expert_id, expert_id) for expert_id in range(binding.num_experts)),\n            binding.device,\n        )\n        return self.tensors",
+          "sourceKey": "defd041a3a2fb03bb4f8791b",
+          "hash": "a422ae3d9a48f41a4145f3c80754f9a86aeae4a6d6a3a145ae6bf13042e2f3fe",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/expert_transfer/expert_offload_manager.py#L280-L288"
+        },
+        {
+          "repo": "vllm-project/vllm-ascend",
+          "sha": "b54afa62e8554caee22715d90ffe6a018d541b42",
+          "file": "vllm_ascend/distributed/expert_transfer/expert_weight_transfer.py",
+          "symbol": "TorchExpertTransfer.copy_experts",
+          "start": 13,
+          "end": 48,
+          "line": 13,
+          "code": "    def copy_experts(adapter, host_store, destination_weights, expert_loads, device) -> None:\n        if not expert_loads:\n            return\n        is_npu = torch.device(device).type == \"npu\"\n        if is_npu:\n            # Keep ACL optional for disabled offload and CPU-only tests.\n            import acl  # type: ignore[import-not-found]\n\n            copy_parameters = [\n                TorchExpertTransfer._host_copy_parameters(destination_weights[name], prepared, expert_id, slot)\n                for expert_id, slot in expert_loads\n                for name, prepared in host_store.prepared.items()\n            ]\n            stream = torch.npu.current_stream(device)\n            try:\n                for dst_ptr, src_ptr, expert_bytes in copy_parameters:\n                    error = acl.rt.memcpy_async(\n                        dst_ptr, expert_bytes, src_ptr, expert_bytes, ACL_MEMCPY_HOST_TO_DEVICE, stream.npu_stream\n                    )\n                    if error:\n                        raise RuntimeError(f\"asynchronous expert host copy failed: ACL error {error}\")\n            finally:\n                # Also drain partially submitted batches on failure. Host bytes\n                # remain owned until completion; callers publish maps afterwards.\n                stream.synchronize()\n            return\n\n        # CPU contract tests use the exact scheme without NPU native storage.\n        for expert_id, slot in expert_loads:\n            expert_weights = adapter.load_experts(host_store, (expert_id,), device)\n            for name, tensor in expert_weights.items():\n                destination_weights[name][slot].copy_(tensor[0])\n\n    @staticmethod\n    def _host_copy_parameters(destination_tensor, prepared, expert_id, slot):\n        source_chunk, row = prepared.source_chunk(expert_id)",
+          "sourceKey": "7705d409f0c06a2fd07e47d3",
+          "hash": "191f589e2ee6b46e250bad8504ac297921bcce0c87a66a51ae13a6ace879b730",
+          "url": "https://github.com/vllm-project/vllm-ascend/blob/b54afa62e8554caee22715d90ffe6a018d541b42/vllm_ascend/distributed/expert_transfer/expert_weight_transfer.py#L13-L48"
         }
       ]
     },

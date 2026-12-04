@@ -53,7 +53,7 @@ const samples={
  lookup:['已安全提交的 12 个物理槽；每进程 3 槽','E1→物理 ID [1,5]；E5→[7,11]；ID=EP rank×3+槽位'],
  mapping:['逻辑 Top-K 保持不变，例如 b→E1、c→E5；已提交副本表','示例选择 b→物理5（global1槽2），c→物理11（global5槽2）'],
  'offload-check':['独立单 worker / EP1；8 个逻辑专家；驻留槽2、全层池8','满足支持矩阵则允许；EP4+Offload 在本快照被拒绝，不沿用 EP 主线'],
- residency:['单 worker 的 a～d；Top-K 并集={E1,E2,E4,E5,E7}，U=5','5>驻留槽2，选全层池；若只执行 a，U=2，可使用驻留槽'],
+ residency:['单 worker、8个逻辑专家；a选E1/E5，b选E1/E2；驻留槽2','U={E1,E2,E5}=3>2：按槽位顺序载入缺失专家，或将该层8个专家载入全层池；权重从CPU到NPU'],
  'offload-exec':['单 worker 单独执行 a；E1/E5 权重视图与槽位 ID 已就绪；系数=[0.7,0.3]','具体方案的专家结果；沿 super().apply 返回后，下一圆点恢复通信上下文']
 };
 const framework={
